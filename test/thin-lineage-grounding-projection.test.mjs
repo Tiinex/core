@@ -709,6 +709,15 @@ test('pointerless Workspace orientation projects executable carrier capabilities
   }, { command: 'orient-handoff-package', positionals: ['/incoming/tiinex-full-001.handoff-package.zip'], flags: {} }, runtime);
   assert.equal(output.status, 'ready');
   assert.equal(output.nextAction.kind, 'select-workspace-carrier-capability');
+  assert.equal(Object.keys(output).indexOf('nextAction') < Object.keys(output).indexOf('workspaces'), true);
+  assert.equal(output.nextAction.options[0], 'inspect-qualified-entry-catalog');
+  assert.equal(output.nextAction.entryInventory, 'groundingNavigation.entryInventory');
+  assert.equal(output.nextAction.readExactEntry, 'groundingNavigation.readExactSource');
+  assert.match(output.nextAction.firstWorkBoundary, /not a selected or completed Session Entry method/);
+  assert.match(output.nextAction.firstWorkBoundary, /Scratch initialization alone is not a work result/);
+  assert.equal(output.selection, null);
+  assert.equal(output.authority, null);
+
   assert.equal(output.exploreDiscovery.kind, 'qualified-cross-workspace-discovery');
   assert.match(output.exploreDiscovery.cli, /discover-carrier-frontier \/incoming\/tiinex-full-001\.handoff-package\.zip/);
   assert.equal(output.nextAction.exploreDiscovery, 'exploreDiscovery');

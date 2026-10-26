@@ -42,6 +42,18 @@ test('carrier frontier reads qualified Workspace archives, sorts leaves but does
     assert.equal(result.feed.total, result.summary.selectedTopologicalLeaves);
     assert.equal(result.feed.hasMore, false);
     assert.equal(result.feed.candidateKindCounts.task, 2);
+    assert.equal(result.frontierReconciliation.scopeCandidateCount, result.feed.inScopeTotal);
+    assert.deepEqual(result.frontierReconciliation.byWorkspace.map((x) => x.workspaceId), ['one','two']);
+    assert.equal(result.frontierReconciliation.byKind.find((x) => x.artifactKind === 'task').workspacesRepresented, 2);
+    assert.equal(result.frontierReconciliation.observedTaskContexts.total, 2);
+    assert.equal(result.frontierReconciliation.observedTaskInventory.total, 2);
+    assert.equal(result.frontierReconciliation.observedTaskInventory.withoutObservedLeafCandidates, 0);
+    assert.equal(result.frontierReconciliation.evidenceShape.evidenceLeafCandidates, 0);
+    assert.equal(result.frontierReconciliation.recentWindow.evidenceLeafCandidates, 0);
+    assert.equal(result.frontierReconciliation.recentWindow.observedTaskContexts.length, 2);
+    assert.equal(result.frontierReconciliation.observedTaskContexts.candidatesWithoutObservedTaskAncestor, 2);
+    assert.equal(result.frontierReconciliation.recentWindow.representedWorkspaceCount, 2);
+    assert.match(result.frontierReconciliation.interpretation, /No selected winner/);
     assert.equal(result.candidates[0].artifactKind, 'task');
     assert.equal(result.candidates[0].focusArg, 'two/.topics/tasks/001-two.trace.md');
     assert.equal(result.summary.unresolvedCurrentness,4);
@@ -53,6 +65,7 @@ test('carrier frontier reads qualified Workspace archives, sorts leaves but does
     assert.equal(result.latestCandidateByWorkspace[0].latestCandidate.currentness, 'unresolved');
     const bounded=await discoverCarrierFrontier({carrier,limit:1});
     assert.equal(bounded.candidates.length, 1);
+    assert.deepEqual(bounded.frontierReconciliation, result.frontierReconciliation);
     assert.equal(bounded.latestCandidateByWorkspace.length, 2);
     assert.equal(bounded.latestCandidateByWorkspace[0].latestCandidate.workspaceId, 'one');
     assert.equal(bounded.feed.hasMore, true);
@@ -74,6 +87,28 @@ test('carrier frontier reads qualified Workspace archives, sorts leaves but does
     const all=await discoverCarrierFrontier({carrier,scope:'all',limit:1});
     assert.equal(all.summary.shown,1);
     assert.ok(all.summary.selectedTopologicalLeaves>=result.summary.selectedTopologicalLeaves);
+    const filtered = await discoverCarrierFrontier({carrier,workspace:'one',kind:'task',limit:1});
+    assert.equal(filtered.feed.total,1);
+    assert.deepEqual(filtered.frontierReconciliation, result.frontierReconciliation);
+    assert.equal(filtered.feed.filter.workspace,'one');
+    assert.equal(filtered.feed.filter.kind,'task');
+    assert.equal(filtered.feed.inScopeTotal,result.feed.total);
+    assert.equal(filtered.latestCandidateByWorkspace.length,2);
+    assert.equal(filtered.candidates[0].workspaceId,'one');
+    assert.equal(filtered.candidates[0].navigation.state,'no-parent-observed');
+    assert.equal((await discoverCarrierFrontier({carrier,kind:'UNKNOWN'})).reason,'kind-invalid');
+    assert.equal((await discoverCarrierFrontier({carrier,workspace:'not-carried'})).reason,'workspace-filter-unqualified');
+    assert.equal((await discoverCarrierFrontier({carrier,depth:2})).reason,'depth-requires-focus');
+    assert.equal((await discoverCarrierFrontier({carrier,focus:'two/.topics/tasks/001-two.trace.md',depth:0})).reason,'depth-invalid');
+    const split = await discoverCarrierFrontier({carrier,kind:'task',limit:1});
+    assert.equal(split.feed.hasMore,true);
+    assert.equal((await discoverCarrierFrontier({carrier,limit:1,cursor:split.feed.nextCursor})).reason,'cursor-invalid-or-stale');
+    const filteredPageTwo = await discoverCarrierFrontier({carrier,kind:'task',limit:1,cursor:split.feed.nextCursor});
+    assert.equal(filteredPageTwo.feed.offset,1);
+    assert.equal(filteredPageTwo.feed.hasMore,false);
+    const cliOutput=[]; const filterIo={log:(x)=>cliOutput.push(x),error:(x)=>cliOutput.push(x)};
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--workspace','one','--kind','task','--limit','1'],filterIo),0);
+    assert.equal(JSON.parse(cliOutput.at(-1)).feed.total,1);
     assert.equal(result.status,'ready');
     assert.equal(result.chronology.modifiedAt,'unavailable-without-a-qualified-version-or-source-comparison');
     const focus=await discoverCarrierFrontier({carrier,focus:'two/.topics/tasks/001-two.trace.md'});
@@ -113,7 +148,213 @@ test('focused lineage reports Parent integrity mismatches separately from relati
     assert.ok(focused.integrityFindings.some((f)=>f.code==='lineage.parent.integrityMismatch'),JSON.stringify(focused));
     assert.ok(focused.focusIntegrityFindings.some((f)=>f.nodeId===`one/${childPath}`));
     assert.equal(focused.focusNeighborhood.status,'ready');
+    assert.equal(focused.candidates.find((candidate)=>candidate.path===childPath)?.navigation.ancestorTrail[0]?.focusArg,`one/${parentPath}`);
+    assert.ok(focused.candidates.find((candidate)=>candidate.path===childPath)?.navigation.observedParentIntegrityMismatchNodes.includes(`one/${childPath}`));
+
     const unfocused=await discoverCarrierFrontier({carrier});
+    assert.equal(unfocused.frontierReconciliation.observedTaskInventory.total, 2);
+    assert.equal(unfocused.frontierReconciliation.observedTaskInventory.withoutObservedLeafCandidates, 1);
+    assert.ok(unfocused.frontierReconciliation.observedTaskInventory.shown.some((entry) => entry.topologicalLeaf === false));
     assert.equal(unfocused.focusIntegrityFindings,null);
   } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+test('inventory and exact qualified source reading never confuse nonleaf work with frontier leaves', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tiinex-frontier-readonly-'));
+  try {
+    const wp = '.topics/.workspaces/tiinex-one.workspace.md';
+    const parentPath = '.topics/tasks/001-parent.trace.md';
+    const childPath = '.topics/tasks/001-1-evidence-child.trace.md';
+    const parent = task('Parent task', '2026-10-18 10:00:00');
+    // A second Task with a qualified Parent makes the first Task a nonleaf.
+    const child = seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${rootSchema})\n- Parent\n  - Parent Schema: [tiinex.task.v1](${taskSchema})\n  - Created At: 2026-10-18 10:00:00\n  - Trace: [Parent task](001-parent.trace.md)\n  - Origin:\n    - [relative](001-parent.trace.md)\n- Current\n  - Current Schema: [tiinex.task.v1](${taskSchema})\n  - Created At: 2026-10-19 10:00:00\n  - Authors: Fixture\n  - Summary: Child Task.\n  - Status: ready/local\n\n---\n\n# Child\n\n## Objective\n\nInspect source without inventing authority.\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);
+    const bundle = manufactureHandoffPackageV1Direct({carrierMode:'workspace', carrierLineage:{dimension:'077-1',parentDimension:'077',checkpointKind:'progression'}, workspaceMaterializations:[{id:'one',entries:[
+      finalizeFile({path:wp,mediaType:'text/markdown',content:ws('one')}),
+      finalizeFile({path:parentPath,mediaType:'text/markdown',content:parent}),
+      finalizeFile({path:childPath,mediaType:'text/markdown',content:child})
+    ]}],workspaceTargets:[{workspaceId:'one',path:wp}],additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
+    assert.equal(bundle.status,'ready');
+    const carrier=path.join(dir,'carrier.zip');
+    await writeFile(carrier,handoffPackageV1ZipBytes(bundle.bundle));
+    const frontier=await discoverCarrierFrontier({carrier,kind:'task',brief:true});
+    assert.equal(frontier.status,'ready');
+    assert.equal(frontier.feed.total,1);
+    assert.equal(frontier.candidates[0].topologicalLeaf,true);
+    assert.equal(frontier.frontierReconciliation.observedTaskInventory.total,2);
+    const inventory=await discoverCarrierFrontier({carrier,kind:'task',view:'inventory',brief:true,limit:1});
+    assert.equal(inventory.feed.total,2);
+    assert.equal(inventory.feed.hasMore,true);
+    assert.equal(inventory.summary.selectedTopologicalLeaves,1);
+    assert.equal(inventory.candidates[0].classification,'schema-typed-inventory-not-current-work');
+    const second=await discoverCarrierFrontier({carrier,kind:'task',view:'inventory',brief:true,cursor:inventory.feed.nextCursor,limit:1});
+    assert.equal(second.candidates[0].topologicalLeaf,false);
+    assert.equal((await discoverCarrierFrontier({carrier,kind:'task',cursor:inventory.feed.nextCursor})).reason,'cursor-invalid-or-stale');
+    const read=await discoverCarrierFrontier({carrier,focus:`one/${parentPath}`,readContent:true,brief:true});
+    assert.equal(read.sourceRead.content,parent);
+    assert.equal(read.sourceRead.sha256.length,64);
+    assert.equal(read.sourceRead.focusArg,`one/${parentPath}`);
+    assert.match(read.sourceRead.authorityBoundary,/not currentness/i);
+    assert.ok(read.focus.nodes.length>0);
+    assert.equal((await discoverCarrierFrontier({carrier,readContent:true})).reason,'read-content-requires-focus');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'unsafe'})).reason,'view-invalid');
+    assert.equal((await discoverCarrierFrontier({carrier,focus:'one/non-existent.trace.md',readContent:true})).status,'blocked');
+    const out=[];
+    const io={log:(x)=>out.push(x),error:(x)=>out.push(x)};
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--view','inventory','--kind','task','--brief','--limit','1'],io),0);
+    assert.equal(JSON.parse(out.at(-1)).feed.total,2);
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--focus',`one/${parentPath}`,'--read-content','--brief'],io),0);
+    assert.equal(JSON.parse(out.at(-1)).sourceRead.content,parent);
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--read-content'],io),2);
+    assert.equal(JSON.parse(out.at(-1)).reason,'read-content-requires-focus');
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--brief','unexpected'],io),2);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+test('Process inventory reveals exact canonical identity collision without selecting or activating either root', async () => {
+  const processSchema = currentSchemaTarget('tiinex.process.v1');
+  const id='tiinex.process.synthetic-shared.v1';
+  const process=(name,canonicalId)=>seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${rootSchema})\n- Current\n  - Current Schema: [tiinex.process.v1](${processSchema})\n  - Created At: 2026-10-20 10:00:00\n  - Authors: Fixture\n  - Summary: Distinct qualified Process\n  - Status: ready/local\n\n---\n\n# ${name}\n\n## Process Identity\n\n- Name: ${name}\n- Canonical Identifier: ${canonicalId}\n\n## Purpose\n\nDemonstrate exact source identity, not applicability.\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);
+  const dir=await mkdtemp(path.join(tmpdir(),'tiinex-process-identity-shadow-'));
+  try {
+    const workspaces=['portable','profile','other'];
+    const material=workspaces.map((workspace,i)=>{
+      const descriptor=`.topics/.workspaces/tiinex-${workspace}.workspace.md`;
+      return {id:workspace,entries:[
+        finalizeFile({path:descriptor,mediaType:'text/markdown',content:ws(workspace)}),
+        finalizeFile({path:'.topics/processes/001-process.trace.md',mediaType:'text/markdown',content:process(workspace,i===2?'tiinex.process.unique.v1':id)})
+      ]};
+    });
+    const built=manufactureHandoffPackageV1Direct({carrierMode:'workspace',carrierLineage:{dimension:'088-1',parentDimension:'088',checkpointKind:'progression'},workspaceMaterializations:material,workspaceTargets:workspaces.map(id=>({workspaceId:id,path:`.topics/.workspaces/tiinex-${id}.workspace.md`})),additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
+    assert.equal(built.status,'ready');
+    const carrier=path.join(dir,'processes.zip'); await writeFile(carrier,handoffPackageV1ZipBytes(built.bundle));
+    const inventory=await discoverCarrierFrontier({carrier,view:'inventory',kind:'process',brief:true});
+    assert.equal(inventory.feed.total,3);
+    assert.deepEqual(inventory.processIdentifierCollisions,[{
+      canonicalIdentifier:id,
+      sources:['portable/.topics/processes/001-process.trace.md','profile/.topics/processes/001-process.trace.md'],
+      disposition:'ambiguous-exact-source-selection-required; no-process-applicability-or-execution-inferred'
+    }]);
+    assert.equal(inventory.candidates.find(c=>c.workspaceId==='portable').canonicalIdentifier,id);
+    assert.match(inventory.candidates[0].canonicalIdentifierBoundary,/not a source-unique key/);
+    const narrowed=await discoverCarrierFrontier({carrier,view:'inventory',kind:'process',workspace:'portable',brief:true});
+    assert.equal(narrowed.candidates.length,1);
+    assert.equal(narrowed.processIdentifierCollisions.length,1,'cross-Workspace ambiguity stays visible when listing one Workspace');
+    const defaultFrontier=await discoverCarrierFrontier({carrier,brief:true});
+    assert.deepEqual(defaultFrontier.processIdentifierCollisions,[],'default frontier never silently becomes a Process selector');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'inventory',kind:'task',brief:true})).processIdentifierCollisions.length,0);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+test('qualified selected context references preserve citation without manufacturing Process invocation', async () => {
+  const { projectExplicitContextReferences } = await import('../src/tooling/portable/adapters/node/carrierFrontier.discovery.js');
+  const context='one/.topics/work/001-task.trace.md';
+  const process='one/.topics/processes/001-procedure.trace.md';
+  const sealed=seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${rootSchema})\n- Current\n  - Current Schema: [tiinex.task.v1](${taskSchema})\n  - Created At: 2026-10-18 10:00:00\n  - Authors: Fixture\n  - Summary: Task with source reference, not invocation.\n  - Status: ready/local\n\n---\n\n# Task\n\n## Required Context\n\n- Selectable reference: [Process](../processes/001-procedure.trace.md)\n- External: [Process](https://example.invalid/reference)\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);
+  const input={contextPath:context,processPath:process,
+    sourceBytesByPath:new Map([[context,sealed]]),recordsByPath:new Map([[context,{schemaId:'tiinex.task.v1'}]])};
+  const positive=projectExplicitContextReferences(input);
+  assert.equal(positive.status,'exact-process-reference-observed');
+  assert.equal(positive.exactReferences.length,1);
+  assert.equal(positive.exactReferences[0].resolvedTarget,process);
+  assert.equal(positive.invocation,'not-qualified-from-link');
+  assert.equal(positive.executionAuthority,'not-granted');
+  const other=projectExplicitContextReferences({...input,processPath:'one/.topics/processes/002-different.trace.md'});
+  assert.equal(other.status,'no-exact-process-reference-observed');
+  assert.equal(other.exactReferences.length,0);
+  assert.equal(projectExplicitContextReferences({...input,contextPath:'one/.topics/missing.trace.md'}).reason,'context-source-not-qualified');
+  const corrupted=new Map([[context,sealed.replace('Selectable reference','Forged reference')]]);
+  assert.equal(projectExplicitContextReferences({...input,sourceBytesByPath:corrupted}).reason,'context-source-integrity-unqualified');
+  assert.equal(projectExplicitContextReferences({...input,recordsByPath:new Map([[context,{schemaId:'tiinex.external.payload.v1'}]])}).reason,'context-source-kind-not-authoritative');
+});
+
+test('first-read carrier census reveals embedded Process roots and standalone Transition Definitions across Workspaces, even with a leaf-only page', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tiinex-embedded-process-census-'));
+  const processSchema = currentSchemaTarget('tiinex.process.v1');
+  const transitionSchema = currentSchemaTarget('tiinex.transition.definition.v1');
+  const artifact = (name, schemaId, parent = '') => seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${rootSchema})\n${parent}- Current\n  - Current Schema: [${schemaId}](${currentSchemaTarget(schemaId)})\n  - Created At: 2026-10-20 10:00:00\n  - Authors: Fixture\n  - Summary: ${name}\n  - Status: draft/local\n\n---\n\n# ${name}\n\n## Process Identity\n\n- Name: ${name}\n- Canonical Identifier: tiinex.process.${name.toLowerCase().replaceAll(' ','-')}.v1\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);
+  try {
+    const embeddedRoot = '.topics/.processes/hidden/001-root.trace.md';
+    const child = '.topics/.processes/hidden/001-1-step.trace.md';
+    const standalone = '.topics/.schemas/coordination/handoff/.transitions/001-independent.trace.md';
+    const parent = `- Parent\n  - Parent Schema: [tiinex.process.v1](${processSchema})\n  - Created At: 2026-10-20 10:00:00\n  - Trace: [Embedded Process](001-root.trace.md)\n  - Origin:\n    - [relative](001-root.trace.md)\n`;
+    const packageResult = manufactureHandoffPackageV1Direct({carrierMode:'workspace',
+      carrierLineage:{dimension:'090-1',parentDimension:'090',checkpointKind:'progression'},
+      workspaceMaterializations:[
+        {id:'embedded',entries:[
+          finalizeFile({path:'.topics/.workspaces/tiinex-embedded.workspace.md',mediaType:'text/markdown',content:ws('embedded')}),
+          finalizeFile({path:embeddedRoot,mediaType:'text/markdown',content:artifact('Embedded Process','tiinex.process.v1')}),
+          finalizeFile({path:child,mediaType:'text/markdown',content:artifact('Embedded Step','tiinex.transition.definition.v1',parent)})
+        ]},
+        {id:'standalone',entries:[
+          finalizeFile({path:'.topics/.workspaces/tiinex-standalone.workspace.md',mediaType:'text/markdown',content:ws('standalone')}),
+          finalizeFile({path:standalone,mediaType:'text/markdown',content:artifact('Independent Handoff Transition','tiinex.transition.definition.v1')})
+        ]}
+      ],
+      workspaceTargets:[
+        {workspaceId:'embedded',path:'.topics/.workspaces/tiinex-embedded.workspace.md'},
+        {workspaceId:'standalone',path:'.topics/.workspaces/tiinex-standalone.workspace.md'}
+      ],additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
+    assert.equal(packageResult.status,'ready');
+    const carrier=path.join(dir,'embedded.zip');
+    await writeFile(carrier,handoffPackageV1ZipBytes(packageResult.bundle));
+    const defaultRead = await discoverCarrierFrontier({carrier,brief:true,limit:1,kind:'other'});
+    assert.notEqual(defaultRead.status,'blocked',JSON.stringify(defaultRead));
+    assert.equal(defaultRead.capabilityAvailability.processRoots,1);
+    assert.equal(defaultRead.capabilityAvailability.transitionDefinitions,2);
+    assert.deepEqual(defaultRead.capabilityAvailability.processWorkspaces,['embedded']);
+    assert.deepEqual(defaultRead.capabilityAvailability.transitionDefinitionWorkspaces,['embedded','standalone']);
+    assert.equal(defaultRead.capabilityAvailability.processSources[0].focusArg,`embedded/${embeddedRoot}`);
+    assert.match(defaultRead.capabilityAvailability.boundary,/no applicability/i);
+    const processRead=await discoverCarrierFrontier({carrier,view:'inventory',kind:'process',brief:true});
+    assert.equal(processRead.feed.total,1);
+    assert.equal(processRead.candidates[0].topologicalLeaf,false);
+    const transitionRead=await discoverCarrierFrontier({carrier,view:'inventory',kind:'transition-definition',brief:true});
+    assert.equal(transitionRead.feed.total,2);
+    assert.ok(transitionRead.candidates.some((entry)=>entry.workspaceId==='standalone'&&entry.focusArg===`standalone/${standalone}`));
+    const exact=await discoverCarrierFrontier({carrier,focus:`standalone/${standalone}`,readContent:true,brief:true});
+    assert.match(exact.sourceRead.content,/Independent Handoff Transition/);
+    const consoleOutput=[];const io={log:(x)=>consoleOutput.push(x),error:(x)=>consoleOutput.push(x)};
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--view','inventory','--kind','transition-definition','--brief'],io),0);
+    assert.equal(JSON.parse(consoleOutput.at(-1)).feed.total,2);
+    assert.equal((await discoverCarrierFrontier({carrier,view:'inventory',kind:'process',workspace:'standalone',brief:true})).capabilityAvailability.processRoots,1,
+      'carrier-wide capability availability must not vanish under a selected Workspace filter');
+    assert.equal(transitionSchema.includes('tiinex.transition.definition.v1'),true);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+test('Entry method lens is source-bound, non-authoritative and omits no hidden clauses silently', async () => {
+  const { projectSourceBoundEntryMethodLens } = await import('../src/tooling/portable/adapters/node/carrierFrontier.discovery.js');
+  const source = seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${rootSchema})\n- Current\n  - Current Schema: [tiinex.entry.session.v1](${currentSchemaTarget('tiinex.entry.session.v1')})\n  - Created At: 2026-10-23 10:00:00\n  - Authors: Fixture\n  - Summary: Entry with real source-owned method.\n  - Status: draft/local\n\n---\n\n# Fixture Entry\n\n## Purpose And Scope\n\n- Purpose: Make the next useful step understandable without inventing authority.\n\n## Preparation\n\n- Uncertainty Policy: Recommend reversible work if no goal is given; do not perform remote writes.\n\n## Entry Method\n\n- Method: Recommend one reversible experiment and describe its expected result. Do not claim the method is executed by merely reading this line.\n\n## Interpretation Limits\n\n- Does Not Establish: Any Role holder or active Process.\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);
+  const lens = projectSourceBoundEntryMethodLens(source, 'example/.topics/.entries/001-entry.trace.md');
+  assert.equal(lens.status, 'verified-source-excerpts');
+  assert.equal(lens.excerpts.length,3);
+  assert.equal(lens.excerpts[2].sourceField,'Method');
+  assert.match(lens.excerpts[2].verbatim, /Recommend one reversible experiment/);
+  assert.match(lens.boundary,/does not select, activate or complete/);
+  assert.equal(lens.sourceSha256.length,64);
+  const tampered=projectSourceBoundEntryMethodLens(source.replace('next useful step','next automated step'),lens.focusArg);
+  assert.equal(tampered.status,'unqualified-source-integrity');
+  assert.equal(tampered.excerpts,undefined);
+  const long = seal(source.replace('Recommend one reversible experiment','Recommend one reversible experiment')); // source length unchanged; no override
+  assert.equal(projectSourceBoundEntryMethodLens(long,lens.focusArg).status,'verified-source-excerpts');
+});
+
+test('Role/Handoff focus surfaces schema-locator distinction without treating it as historical proof or holder authority', async () => {
+  const {projectFocusedSchemaContinuity} = await import('../src/tooling/portable/adapters/node/carrierFrontier.discovery.js');
+  const {schemaRegistry} = await import('../src/schemas/registry.js');
+  const current = schemaRegistry.byId.get('tiinex.party.role.v1')?.binding?.permalink;
+  assert.ok(current);
+  const roleSchema = currentSchemaTarget('tiinex.party.role.v1');
+  const base = seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${rootSchema})\n- Current\n  - Current Schema: [tiinex.party.role.v1](${roleSchema})\n  - Created At: 2026-10-25 14:00:00\n  - Authors: Fixture\n  - Summary: Synthetic Role\n  - Status: draft/local\n\n---\n\n# Synthetic Role\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);
+  const same=projectFocusedSchemaContinuity(base,'business/.topics/roles/test.trace.md');
+  assert.equal(same.status,'exact-registered-target-observed');
+  assert.equal(same.historicalByteEquivalence,'not-proven');
+  assert.match(same.boundary,/not schema byte equivalence/);
+  const old=`https://github.com/Tiinex/docs/blob/${'b'.repeat(40)}/.topics/.schemas/party/role/tiinex.party.role.v1.schema.md`;
+  const historical=seal(base.replace(roleSchema,old));
+  const distinct=projectFocusedSchemaContinuity(historical,'business/.topics/roles/test.trace.md');
+  assert.equal(distinct.status,'different-pinned-target-requires-source-proof');
+  assert.match(distinct.next,/independently verified immutable repository-read receipt/);
+  assert.equal(projectFocusedSchemaContinuity(historical.replace('Synthetic Role','Tampered Role'),'business/.topics/roles/test.trace.md').status,'source-self-unqualified');
+  assert.equal(projectFocusedSchemaContinuity(seal(base.replace(roleSchema,'https://example.invalid/role.schema.md')),'business/.topics/roles/test.trace.md').status,'unqualified-schema-target');
 });

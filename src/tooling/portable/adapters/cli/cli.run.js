@@ -67,18 +67,18 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
   }
   if (parsed.command === 'discover-carrier-frontier') {
     try {
-      const allowedFlags = new Set(['carrier','scope','limit','focus','compare-carrier','full','compact','cursor']);
+      const allowedFlags = new Set(['carrier','scope','limit','focus','compare-carrier','full','compact','cursor','kind','workspace','depth','view','brief','read-content','process-topology','context-source']);
       const unexpected = Object.keys(parsed.flags).filter((key) => !allowedFlags.has(key));
       if (unexpected.length || parsed.positionals.length > 1 ||
-          ['full','compact'].some((key) => parsed.flags[key] !== undefined && parsed.flags[key] !== true) ||
-          ['carrier','scope','limit','focus','compare-carrier','cursor'].some((key) => parsed.flags[key] === true)) {
+          ['full','compact','brief','read-content','process-topology'].some((key) => parsed.flags[key] !== undefined && parsed.flags[key] !== true) ||
+          ['carrier','scope','limit','focus','compare-carrier','cursor','kind','workspace','depth','view','context-source'].some((key) => parsed.flags[key] === true)) {
         const result = { schema: 'tiinex.portable.carrier-frontier-discovery.v1', status: 'blocked',
           reason: 'cli-arguments-invalid', unexpectedFlags: unexpected,
           detail: 'Unknown flags, extra positionals, missing flag values and invalid boolean flag values are rejected.' };
         writeJson(io, result, parsed.flags.compact !== true);
         return 2;
       }
-      const result = await discoverCarrierFrontier({ carrier: parsed.positionals[0] || parsed.flags.carrier, scope: parsed.flags.scope, limit: parsed.flags.limit, focus: parsed.flags.focus, compareCarrier: parsed.flags['compare-carrier'], cursor: parsed.flags.cursor, full: parsed.flags.full === true });
+      const result = await discoverCarrierFrontier({ carrier: parsed.positionals[0] || parsed.flags.carrier, scope: parsed.flags.scope, limit: parsed.flags.limit, focus: parsed.flags.focus, compareCarrier: parsed.flags['compare-carrier'], cursor: parsed.flags.cursor, workspace: parsed.flags.workspace, kind: parsed.flags.kind, depth: parsed.flags.depth, view: parsed.flags.view, brief: parsed.flags.brief === true, readContent: parsed.flags['read-content'] === true, processTopology: parsed.flags['process-topology'] === true, contextSource: parsed.flags['context-source'], full: parsed.flags.full === true });
       writeJson(io, result, parsed.flags.compact !== true);
       return result.status === 'blocked' ? 2 : 0;
     } catch (error) {
@@ -390,6 +390,7 @@ function cliColdStartQualificationSummary(result = {}, flags = {}) {
       name: item.name,
       material: item.material,
       purpose: item.purpose,
+      sourceSchemaId: item.sourceSchemaId || '',
       declaredAvailability: item.declaredAvailability,
       state: item.state,
       referenceTarget: item.referenceTarget,

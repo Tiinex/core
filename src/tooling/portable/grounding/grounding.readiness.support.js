@@ -152,6 +152,7 @@ export function projectRequiredContext(requiredContext = [], selectors = []) {
       name: entry.name || '',
       material: entry.material || '',
       purpose: entry.purpose || '',
+      sourceSchemaId: entry.sourceSchemaId || '',
       declaredAvailability: entry.declaredAvailability || '',
       state: entry.state || '',
       workspaceId: entry.workspaceId || '',

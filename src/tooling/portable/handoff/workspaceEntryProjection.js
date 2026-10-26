@@ -439,8 +439,16 @@ function normalizeSessionIdentity(value = null) {
   const label = String(value.label || value.authoringLabel || value.name || '').trim();
   const authoringLabel = String(value.authoringLabel || '').trim();
   const reference = String(value.reference || value.target || '').trim();
-  const workspaceId = String(value.workspaceId || value.workspace || '').trim();
-  const path = String(value.path || value.artifactPath || '').trim();
+  const suppliedWorkspaceId = String(value.workspaceId || value.workspace || '').trim();
+  const suppliedPath = normalizePath(value.path || value.artifactPath || '');
+  // Tooling itself emits qualified `workspace::.topics/...` Role references.
+  // Accept those unchanged as input as well; always resolve the carried bytes
+  // through the same exact-role qualification, never merely by human label.
+  const qualified = reference.match(/^([a-z][a-z0-9-]*)::(\.topics\/[a-zA-Z0-9._/-]+\.trace\.md)$/);
+  const conflicts = qualified && ((suppliedWorkspaceId && suppliedWorkspaceId !== qualified[1]) ||
+    (suppliedPath && suppliedPath !== normalizePath(qualified[2])));
+  const workspaceId = conflicts ? '' : (suppliedWorkspaceId || qualified?.[1] || '');
+  const path = conflicts ? '' : (suppliedPath || qualified?.[2] || '');
   return label ? Object.freeze({ label, authoringLabel, reference, workspaceId, path, operatorParticipant: value.operatorParticipant === true }) : null;
 }
 
@@ -466,11 +474,11 @@ function sameIdentity(left, right) {
 }
 
 function sessionIdentityKey(value) {
-  const reference = String(value?.reference || '').trim().toLocaleLowerCase();
-  if (reference) return reference;
   const workspaceId = String(value?.workspaceId || '').trim().toLocaleLowerCase();
   const artifactPath = normalizePath(value?.path || value?.artifactPath || '').toLocaleLowerCase();
   if (workspaceId && artifactPath) return `${workspaceId}::${artifactPath}`;
+  const reference = String(value?.reference || '').trim().toLocaleLowerCase();
+  if (reference) return reference;
   return String(value?.label || '').trim().toLocaleLowerCase();
 }
 

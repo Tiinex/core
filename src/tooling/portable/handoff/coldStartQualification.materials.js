@@ -324,8 +324,17 @@ function hydrateRequiredContextEntry(bundle = {}, entry = {}, context = null) {
   const actualSha256 = sha256Hex(hydrated.bytes);
   const identityQualified = (!base.bytes || hydrated.bytes.byteLength === base.bytes) && (!base.sha256 || actualSha256 === base.sha256);
   const text = identityQualified && hydrated.bytes.byteLength <= 65536 ? decodeUtf8(hydrated.bytes) : '';
+  // The material is exact-qualified as bytes, not automatically schema- or Process-qualified.
+  // Expose only the source's own Current Schema declaration; no type inference from
+  // Required Context names, paths, Purpose prose or repository placement.
+  let sourceSchemaId = '';
+  if (text) {
+    try { sourceSchemaId = String(parseArtifactMarkdown(text)?.envelope?.current?.schema?.id || ''); }
+    catch { /* Preserve exact-byte qualification even for non-parseable body text. */ }
+  }
   return Object.freeze({
     ...base,
+    sourceSchemaId,
     state: identityQualified ? 'qualified' : 'identity-mismatch',
     workspaceId: String(hydrated.workspaceId || base.workspaceId || ''),
     archivePackagePath: String(hydrated.archivePackagePath || base.archivePackagePath || ''),

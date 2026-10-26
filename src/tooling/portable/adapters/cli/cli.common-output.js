@@ -11,7 +11,7 @@ export function projectCommonCliDefaultOutput(result = {}, parsed = {}, runtime 
     // advisory discovery route visible in the compact orientation projection.
     if (parsed?.command === 'orient-handoff-package') {
       const compact = projectOrientDefault(result, { ...parsed, flags: { ...parsed.flags, full: false } }, runtime);
-      return compact.groundingBaseline ? Object.freeze({ ...result, groundingBaseline: compact.groundingBaseline, exploreDiscovery: compact.exploreDiscovery }) : result;
+      return compact.groundingBaseline ? Object.freeze({ ...result, groundingBaseline: compact.groundingBaseline, exploreDiscovery: compact.exploreDiscovery, groundingNavigation: compact.groundingNavigation }) : result;
     }
     return result;
   }
@@ -84,23 +84,59 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
   const readyRouteLess = result.status === 'ready' && routes.length === 0 && !result.selection && !projection.selection;
   const sessionScratch = readyRouteLess ? projectLocalSessionScratchStart(runtime, workspaces) : null;
   const exploreDiscovery = pointerlessCapabilities ? Object.freeze({
-    ...projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg]),
+    ...projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--brief']),
     kind: 'qualified-cross-workspace-discovery',
     when: 'After successful orientation, when the qualified Entry is Explore or broad Workspace-wide discovery is required',
     resultBoundary: 'Topological leaves are candidates, not automatically current Tasks, governing priorities, or implementation changes; inspect qualified parents, returns, lifecycle, and ownership before selecting work.'
   }) : null;
   const groundingBaseline = result.status === 'ready' && workspaces.length > 0 ? Object.freeze({
-    ...projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg]),
+    ...projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--brief']),
     kind: 'shared-qualified-workspace-baseline',
     when: 'After qualified carrier orientation for any Entry, before drawing a current-state conclusion; the Entry and Role determine subsequent bounded traversal and use.',
     resultBoundary: 'Same carried snapshot means same qualified baseline candidates; topological leaves, chronology and Workspace coverage do not establish semantic currentness, authority or acceptance.'
   }) : null;
+  // Existing Tooling path, not a new selection protocol: make the relevant
+  // qualified next reads directly executable in the orientation receipt.
+  const groundingNavigation = result.status === 'ready' && workspaces.length ? Object.freeze({
+    taskInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'task', '--brief']),
+    entryInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'entry', '--brief']),
+    processInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'process', '--brief']),
+    transitionDefinitionInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'transition-definition', '--brief']),
+    processTopology: `discover-carrier-frontier ${packageArg} --focus <exact-qualified-workspace/process-root-path> --process-topology --brief`,
+    processContextReference: `discover-carrier-frontier ${packageArg} --focus <exact-qualified-process-root> --process-topology --context-source <exact-qualified-owning-context> --brief`,
+    processTopologyBoundary: 'Use an exact qualified Process root from inventory. Parent edges describe continuity; typed Transitions and explicit Relations do not by themselves select or execute a Process.',
+    roleInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'role', '--brief']),
+    readExactSource: `discover-carrier-frontier ${packageArg} --focus <qualified-workspace/path> --read-content --brief`,
+    selectionBoundary: 'Inventory is qualified read-only material navigation, not applicability, currentness, assigned Role, Process activation, or work authority. Choose qualified Entry from actual user intent.'
+  }) : null;
+  const nextAction = routedGround ? Object.freeze({
+      ...routedGround,
+      package: packageArg,
+      route: selected.pointerPath
+    }) : pointerlessCapabilities ? Object.freeze({
+      kind: 'select-workspace-carrier-capability',
+      options: Object.freeze(['inspect-qualified-entry-catalog', 'read-and-apply-qualified-entry-method', 'inspect-qualified-work-context', 'discover-qualified-frontier-when-Explore', 'continue-explicit-carrier-parent', 'start-explicit-new-root', 'project-workspace-landing']),
+      entryInventory: 'groundingNavigation.entryInventory',
+      readExactEntry: 'groundingNavigation.readExactSource',
+      firstWorkBoundary: 'Orientation status ready establishes technical readiness, not a selected or completed Session Entry method. Qualify an operator-provided Entry if present, otherwise compare actual user intention with the qualified Entry catalog; read the selected Entry and apply its method. No project goal is needed to offer bounded reversible alternatives when the selected method calls for them. Scratch initialization alone is not a work result.',
+      exploreDiscovery: 'exploreDiscovery',
+      groundingBaseline: 'groundingBaseline',
+      groundingNavigation: 'groundingNavigation',
+      capabilityProjection: 'capabilities',
+      sessionScratch: 'sessionScratch',
+      workingSetDecision: 'capabilities.workingSetDecision',
+      boundary: 'Pointerless Workspace carriage creates no recipient/work authority. Qualified workspaces retain their own ownership and source bindings; an independent local scratch does not write to them.'
+    }) : sessionScratch ? Object.freeze({
+      ...sessionScratch,
+      kind: 'prepare-local-session-scratch'
+    }) : null;
   return Object.freeze({
     schema: result.schema,
     operation: result.operation || 'orient-handoff-package',
     resultSchema: result.resultSchema,
     projection: COMMON_DEFAULT_PROJECTION,
     status: result.status,
+    nextAction,
     workspaces: Object.freeze(workspaces),
     routes: Object.freeze(routes),
     selection: result.selection || projection.selection || null,
@@ -109,24 +145,8 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
     capabilities: pointerlessCapabilities,
     groundingBaseline,
     exploreDiscovery,
+    groundingNavigation,
     sessionScratch,
-    nextAction: routedGround ? Object.freeze({
-      ...routedGround,
-      package: packageArg,
-      route: selected.pointerPath
-    }) : pointerlessCapabilities ? Object.freeze({
-      kind: 'select-workspace-carrier-capability',
-      options: Object.freeze(['discover-qualified-frontier-when-Explore', 'continue-explicit-carrier-parent', 'start-explicit-new-root', 'project-workspace-landing']),
-      exploreDiscovery: 'exploreDiscovery',
-      groundingBaseline: 'groundingBaseline',
-      capabilityProjection: 'capabilities',
-      sessionScratch: 'sessionScratch',
-      workingSetDecision: 'capabilities.workingSetDecision',
-      boundary: 'Pointerless Workspace carriage creates no recipient/work authority. Qualified workspaces retain their own ownership and source bindings; an independent local scratch does not write to them.'
-    }) : sessionScratch ? Object.freeze({
-      ...sessionScratch,
-      kind: 'prepare-local-session-scratch'
-    }) : null,
     findingSummary: result.findingSummary || null,
     actionableFindings: Object.freeze(actionableFindings.slice(0, 20)),
     actionableFindingsOmitted: Math.max(0, actionableFindings.length - 20),
@@ -940,6 +960,7 @@ function projectRequiredContextItem(item = {}) {
     name: String(item.name || ''),
     material: String(item.material || ''),
     purpose: String(item.purpose || ''),
+    sourceSchemaId: String(item.sourceSchemaId || ''),
     declaredAvailability: String(item.declaredAvailability || ''),
     state: String(item.state || ''),
     workspaceId: String(item.workspaceId || ''),

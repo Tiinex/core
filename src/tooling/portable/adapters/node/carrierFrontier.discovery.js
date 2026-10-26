@@ -1,13 +1,20 @@
-import { resolve } from 'node:path';
+import { resolve, posix } from 'node:path';
 import { createHash } from 'node:crypto';
+import { canonicalC14nV2SelfState } from '../../../../integrity/integrity.c14nV2.js';
+import { parseArtifactMarkdown } from '../../../../artifacts/artifact.parse.js';
+import { schemaRegistry } from '../../../../schemas/registry.js';
 import { loadNodePortableInput } from '../../input/node.input.js';
 import { inspectHandoffPackageV1 } from '../../handoff/handoffPackageV1.inspect.js';
 import { listHandoffWorkspaceEntries } from '../../handoff/workspaceByteProvider.js';
 import { normalizePortableInput } from '../../input/portable.input.js';
 import { projectPortableLineageOperativeState } from '../../lineage/lineage.operativeState.js';
 import { projectPortableLineageRelationNeighborhood } from '../../lineage/lineage.relationNeighborhood.js';
+import { projectPortableTransitionCatalog } from '../../transitions/transition.catalog.js';
 
 export const CARRIER_FRONTIER_DISCOVERY_SCHEMA_ID = 'tiinex.portable.carrier-frontier-discovery.v1';
+const CANDIDATE_KINDS = new Set(['evidence', 'task', 'project', 'reduction', 'return', 'decision', 'entry', 'handoff', 'process', 'transition-definition', 'role', 'policy', 'scaffold', 'other']);
+const DISCOVERY_VIEWS = new Set(['frontier', 'inventory']);
+const MAX_READ_BYTES = 64 * 1024;
 
 // A bounded, read-only composition of existing qualified carrier and lineage providers.
 // An eligible topology leaf is NOT automatically an active/current work frontier.
@@ -16,11 +23,22 @@ export async function discoverCarrierFrontier(input = {}) {
   if (!carrier) return blocked('carrier-path-required');
   const scope = input.scope === undefined || input.scope === '' ? 'topics' : String(input.scope);
   if (scope !== 'topics' && scope !== 'all') return blocked('scope-invalid', 'Expected --scope topics|all.');
+  const view = String(input.view || 'frontier');
+  if (!DISCOVERY_VIEWS.has(view)) return blocked('view-invalid', 'Expected --view frontier|inventory.');
+  if (input.contextSource && !input.processTopology) return blocked('context-source-requires-process-topology', 'Use --context-source only together with --focus <qualified-process-path> --process-topology.');
+  if (input.processTopology && !String(input.focus || '').trim()) return blocked('process-topology-requires-focus', 'Use --focus <qualified-process-path> with --process-topology.');
+  if (input.readContent && !String(input.focus || '').trim()) return blocked('read-content-requires-focus', 'Use --focus <workspace/path> with --read-content.');
   const requestedLimit = input.limit === undefined || input.limit === '' ? 15 : Number(input.limit);
   if (input.full !== true && (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100)) return blocked('limit-invalid', 'Expected --limit integer from 1 to 100.');
   const limit = input.full === true ? Number.MAX_SAFE_INTEGER : requestedLimit;
   if (input.full === true && input.cursor) return blocked('cursor-with-full-invalid', 'Choose either --full or a cursor-paginated view.');
   const focus = String(input.focus || '').trim();
+  const workspaceFilter = String(input.workspace || '').trim();
+  const kindFilter = String(input.kind || '').trim();
+  if (kindFilter && !CANDIDATE_KINDS.has(kindFilter)) return blocked('kind-invalid', 'Expected a known schema-derived candidate kind.');
+  const requestedDepth = input.depth === undefined || input.depth === '' ? 2 : Number(input.depth);
+  if (!Number.isSafeInteger(requestedDepth) || requestedDepth < 1 || requestedDepth > 4) return blocked('depth-invalid', 'Expected --depth integer from 1 to 4.');
+  if (input.depth !== undefined && !focus) return blocked('depth-requires-focus', 'Use --depth with --focus.');
   const compareCarrier = String(input.compareCarrier || '').trim();
   let material;
   try {
@@ -47,11 +65,17 @@ export async function discoverCarrierFrontier(input = {}) {
     }
     workspaceCounts.push({ id: workspaceId, records: count, coverage: 'complete-qualified-carried-snapshot' });
   }
+  if (workspaceFilter && !workspaceCounts.some((workspace) => workspace.id === workspaceFilter)) {
+    return blocked('workspace-filter-unqualified', 'The selected Workspace is not a verified member of this carrier.');
+  }
   const parsed = normalizePortableInput({ files });
   const projection = projectPortableLineageOperativeState({ records: parsed.records, findings: parsed.findings });
   const recordsByPath = new Map(parsed.records.map((record) => [record.path, record]));
+  const sourceBytesByPath = new Map(files.map((file) => [file.path, file.content]));
   const leafNodes = projection.nodes.filter((node) => node.topology.leaf);
-  const candidates = leafNodes.filter((node) => scope === 'all' || node.path.includes('/.topics/'))
+  const nodesById = new Map(projection.nodes.map((node) => [node.id, node]));
+  const mismatchNodePaths = new Set((projection.findings || []).filter((finding) => finding.code === 'lineage.parent.integrityMismatch').map((finding) => String(finding.nodeId || '')));
+  const scopeCandidates = leafNodes.filter((node) => scope === 'all' || node.path.includes('/.topics/'))
     .map((node) => {
       const record = recordsByPath.get(node.path) || {};
       const createdAt = String(record.currentCreatedAt || '');
@@ -66,25 +90,70 @@ export async function discoverCarrierFrontier(input = {}) {
         lifecycle: node.lifecycle.state,
         classification: 'topological-leaf-only',
         artifactKind: artifactKind(node.schemaId),
-        focusArg: node.path
+        focusArg: node.path,
+        navigation: parentNavigation(node, nodesById, mismatchNodePaths)
       };
     })
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || left.workspaceId.localeCompare(right.workspaceId) || left.path.localeCompare(right.path));
+  // The default feed continues to mean topology leaves. Inventory is an
+  // explicitly selected alternative view of ALL schema-typed nodes, including
+  // Tasks with Evidence children. It does not change frontier semantics.
+  // A Process canonical identifier is part of the exact declared Process
+  // Identity, never a unique key by itself. Expose collisions, not a winner.
+  const declaredProcessIdentities = projection.nodes.filter((node) => artifactKind(node.schemaId) === 'process')
+    .map((node) => ({ path: node.path, canonicalIdentifier: exactDeclaredProcessIdentifier(sourceBytesByPath.get(node.path) || '') }))
+    .filter((entry) => entry.canonicalIdentifier);
+  const processIdentifierCollisions = Object.values(Object.groupBy(declaredProcessIdentities, (entry) => entry.canonicalIdentifier))
+    .filter((entries) => entries.length > 1)
+    .map((entries) => ({ canonicalIdentifier: entries[0].canonicalIdentifier,
+      sources: entries.map((entry) => entry.path).sort(),
+      disposition: 'ambiguous-exact-source-selection-required; no-process-applicability-or-execution-inferred' }))
+    .sort((a, b) => a.canonicalIdentifier.localeCompare(b.canonicalIdentifier));
+  const capabilityAvailability = projectCarriedProcessAndTransitionAvailability(projection.nodes, sourceBytesByPath, scope);
+  const inventoryCandidates = view === 'inventory' ? projection.nodes
+    .filter((node) => scope === 'all' || node.path.includes('/.topics/'))
+    .map((node) => {
+      const record = recordsByPath.get(node.path) || {};
+      return {
+        workspaceId: node.path.split('/')[0],
+        path: node.path.substring(node.path.indexOf('/') + 1),
+        title: node.title,
+        createdAt: String(record.currentCreatedAt || ''),
+        schemaId: node.schemaId,
+        topology: node.topology.role,
+        topologicalLeaf: Boolean(node.topology.leaf),
+        currentness: node.currentness.state,
+        lifecycle: node.lifecycle.state,
+        classification: 'schema-typed-inventory-not-current-work',
+        artifactKind: artifactKind(node.schemaId),
+        ...(artifactKind(node.schemaId) === 'process' ? {
+          canonicalIdentifier: exactDeclaredProcessIdentifier(sourceBytesByPath.get(node.path) || '') || null,
+          canonicalIdentifierBoundary: 'declared Process Identity; not a source-unique key, selected Process or applicable runtime contract'
+        } : {}),
+        focusArg: node.path,
+        navigation: parentNavigation(node, nodesById, mismatchNodePaths)
+      };
+    })
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || left.workspaceId.localeCompare(right.workspaceId) || left.path.localeCompare(right.path))
+    : [];
+  const sourceCandidates = view === 'inventory' ? inventoryCandidates : scopeCandidates;
+  const candidates = sourceCandidates.filter((candidate) => (!workspaceFilter || candidate.workspaceId === workspaceFilter)
+    && (!kindFilter || candidate.artifactKind === kindFilter));
   // A cursor is scoped to this exact ordered candidate projection, not merely a
   // filename or wall-clock time. A changed snapshot invalidates old cursors.
-  const fingerprint = createHash('sha256').update(JSON.stringify({scope, candidates})).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify({scope, view, workspaceFilter, kindFilter, candidates})).digest('hex');
   const requestedCursor = String(input.cursor || '').trim();
-  const cursorState = requestedCursor ? decodeFrontierCursor(requestedCursor) : { offset: 0, fingerprint, scope };
-  if (!cursorState || cursorState.scope !== scope || cursorState.fingerprint !== fingerprint
+  const cursorState = requestedCursor ? decodeFrontierCursor(requestedCursor) : { offset: 0, fingerprint, scope, view, workspaceFilter, kindFilter };
+  if (!cursorState || cursorState.scope !== scope || (cursorState.view || 'frontier') !== view || cursorState.workspaceFilter !== workspaceFilter || cursorState.kindFilter !== kindFilter || cursorState.fingerprint !== fingerprint
       || !Number.isSafeInteger(cursorState.offset) || cursorState.offset < 0 || (requestedCursor && cursorState.offset >= candidates.length)) {
     return blocked('cursor-invalid-or-stale', 'Cursor must come from this same qualified carrier and scope; restart at the first page after a change.');
   }
   const offset = cursorState.offset;
   const page = candidates.slice(offset, offset + limit);
   const nextOffset = offset + page.length;
-  const nextCursor = nextOffset < candidates.length ? encodeFrontierCursor({ offset: nextOffset, scope, fingerprint }) : null;
+  const nextCursor = nextOffset < candidates.length ? encodeFrontierCursor({ offset: nextOffset, scope, view, workspaceFilter, kindFilter, fingerprint }) : null;
   const latestCandidateByWorkspace = workspaceCounts.map((workspace) => {
-    const latest = candidates.find((candidate) => candidate.workspaceId === workspace.id);
+    const latest = scopeCandidates.find((candidate) => candidate.workspaceId === workspace.id);
     return {
       workspaceId: workspace.id,
       latestCandidate: latest ? { ...latest } : null,
@@ -97,10 +166,56 @@ export async function discoverCarrierFrontier(input = {}) {
     records: parsed.records.map((record) => ({ ...record, workspaceId: String(record.path || '').split('/')[0] })),
     findings: parsed.findings,
     focus,
-    depth: 2,
+    depth: requestedDepth,
     representationCoverage: 'complete'
   }) : null;
   if (focusNeighborhood && focusNeighborhood.status !== 'ready') return blocked('focus-unresolved', focus, focusNeighborhood.findings || []);
+  let processTopology = null;
+  if (input.processTopology) {
+    const processRoot = projection.nodes.find((node) => node.path === focus);
+    if (!processRoot || processRoot.schemaId !== 'tiinex.process.v1') return blocked('process-topology-focus-not-process', 'The selected exact focus must be a qualified tiinex.process.v1 record.');
+    processTopology = projectQualifiedProcessTopology({processRoot, nodesById, sourceBytesByPath, parsed,
+      mismatchNodePaths, files, processIdentifierCollisions});
+    if (processTopology.status === 'blocked') return blocked(processTopology.reason, processTopology.detail);
+    if (input.contextSource) {
+      const contextPath = String(input.contextSource).trim();
+      const evidence = projectExplicitContextReferences({contextPath,processPath:focus,sourceBytesByPath,recordsByPath});
+      if (evidence.status === 'blocked') return blocked(evidence.reason,evidence.detail);
+      processTopology.contextReferenceEvidence = evidence;
+    }
+  }
+  // An exact qualified carried-Workspace member can be read without external
+  // archive surgery. Bytes are qualified as carried, not promoted to semantic
+  // currency, instruction authority or Process applicability.
+  // Exact-source Entry navigation is visible at focus time, even when an
+  // Entry's full method is long. This is a derived reading aid, NOT activation.
+  // Preserve the full source as the only controlling Entry method.
+  const focusedSource = focus ? sourceBytesByPath.get(focus) : undefined;
+  const focusedRecord = focus ? recordsByPath.get(focus) : undefined;
+  const entryMethodLens = focusedSource !== undefined && focusedRecord &&
+    String(focusedRecord.schemaId || '').startsWith('tiinex.entry.') &&
+    focusNeighborhood?.nodes?.some((node) => node.path === focus)
+      ? projectSourceBoundEntryMethodLens(focusedSource, focus) : null;
+  const focusedSchemaContinuity = focusedSource !== undefined && focusedRecord &&
+    ['tiinex.party.role.v1','tiinex.handoff.v1'].includes(String(focusedRecord.schemaId || '')) &&
+    focusNeighborhood?.nodes?.some((node) => node.path === focus)
+      ? projectFocusedSchemaContinuity(focusedSource, focus) : null;
+  let sourceRead = null;
+  if (input.readContent) {
+    const record = recordsByPath.get(focus);
+    if (!record || !focusNeighborhood || !focusNeighborhood.nodes.some((node) => node.path === focus)) {
+      return blocked('read-content-focus-unqualified', 'Select an exact qualified member using --focus <workspace/path>.');
+    }
+    const content = files.find((file) => file.path === focus)?.content;
+    if (content === undefined) return blocked('read-content-member-unavailable');
+    const bytes = Buffer.from(content, 'utf8');
+    if (bytes.length > MAX_READ_BYTES) return blocked('read-content-too-large', `Exact member is ${bytes.length} bytes; read-content maximum is ${MAX_READ_BYTES} bytes. No truncated text is returned.`);
+    sourceRead = {
+      focusArg: focus, byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+      content, contentBasis: 'exact-carried-workspace-member-in-qualified-package',
+      authorityBoundary: 'Readable source bytes only, not currentness, process selection, executable instruction, acceptance or permission.'
+    };
+  }
   let carrierComparison = null;
   if (compareCarrier) {
     let other;
@@ -119,15 +234,21 @@ export async function discoverCarrierFrontier(input = {}) {
   const focusIntegrityFindings = focusNeighborhood ? mismatches.filter((finding) => focusedNodePaths.has(finding.nodeId))
     .map((finding) => ({ code: finding.code, nodeId: finding.nodeId, target: finding.target, severity: finding.severity,
       triage: 'requires-exact-parent-material-and-lineage-review; not automatically a current-work blocker' })) : null;
-  return {
+  const result = {
     schema: CARRIER_FRONTIER_DISCOVERY_SCHEMA_ID,
     status: mismatches.length || materialFindings.length ? 'ready-with-bounded-lineage-findings' : 'ready',
-    scope,
+    scope, view,
+    entryMethodLens,
+    focusedSchemaContinuity,
+    processIdentifierCollisions: view === 'inventory' && kindFilter === 'process' ? processIdentifierCollisions : [],
+    capabilityAvailability,
     summary: {
       qualifiedWorkspaces: workspaceCounts.length,
       loadedRecords: parsed.records.length,
       topologicalLeaves: leafNodes.length,
-      selectedTopologicalLeaves: candidates.length,
+      selectedTopologicalLeaves: scopeCandidates.filter((candidate) => (!workspaceFilter || candidate.workspaceId === workspaceFilter) && (!kindFilter || candidate.artifactKind === kindFilter)).length,
+      selectedInventoryRecords: view === 'inventory' ? candidates.length : null,
+      inScopeTopologicalLeaves: scopeCandidates.length,
       unresolvedCurrentness: projection.summary.unresolvedCurrentness,
       parentIntegrityMismatches: mismatches.length,
       materialErrors: materialFindings.length,
@@ -135,15 +256,21 @@ export async function discoverCarrierFrontier(input = {}) {
     },
     workspaces: workspaceCounts,
     latestCandidateByWorkspace,
+    frontierReconciliation: reconcileObservedFrontiers(scopeCandidates, workspaceCounts, projection.nodes, recordsByPath, scope),
     feed: {
       ordering: 'declared-created-at-descending-then-workspace-and-path',
       total: candidates.length, offset, returned: page.length, hasMore: nextCursor !== null, nextCursor,
+      view, filter: { workspace: workspaceFilter || null, kind: kindFilter || null },
+      inScopeTotal: scopeCandidates.length,
       candidateKindCounts: candidateKindCounts(candidates),
+      inScopeCandidateKindCounts: candidateKindCounts(scopeCandidates),
       visibleWorkspaceDistribution: workspaceDistribution(page),
-      interpretation: 'The current page is not an activity rank or a complete view of all workspaces. latestCandidateByWorkspace gives separate coverage; --cursor retrieves later pages.'
+      interpretation: view === 'inventory' ? 'Schema-typed inventory includes non-leaf artifacts, including Tasks with Evidence children; this is not current work or a priority rank. latestCandidateByWorkspace remains a separate leaf view.' : 'A chronological, optionally filtered, schema-typed leaf feed, not an activity rank or semantic work state. latestCandidateByWorkspace always reflects the unfiltered selected scope; --cursor retrieves subsequent pages of the same exact filter.'
     },
     focusNeighborhood,
     focusIntegrityFindings,
+    processTopology,
+    sourceRead,
     carrierComparison,
     chronology: {
       createdAt: 'declared-artifact-Current.Created-At',
@@ -157,13 +284,167 @@ export async function discoverCarrierFrontier(input = {}) {
     boundaries: {
       carrier: 'qualified Package V1 and complete carried Workspace archive bindings only',
       source: 'read-only; no extraction of Workspace trees or remote access',
-      ordering: 'declared Created At used for triage only; never semantic currentness; cursor pagination is snapshot-scoped',
+      ordering: 'declared Created At used for triage only; never semantic currentness; cursors are bound to scope, filters and snapshot',
+      navigation: 'Parent breadcrumbs reflect only resolved topology in loaded material; they may include integrity-mismatched relations and cannot establish control, applicability, supersession or authorization',
       currentness: 'unresolved without separately qualified facts; use --focus <workspace/path> for qualified relation neighborhood before deciding controlling work',
-      leaves: 'topological candidates, not active Tasks or controlling lineage; artifactKind is schema-based, not a currentness decision; latestCandidateByWorkspace provides coverage even when the global top-N omits a Workspace',
+      leaves: 'In frontier view candidates are topological leaves; inventory view includes all matching schema-typed artifacts, including non-leaf Tasks. Neither is a currentness, priority, or authority decision. latestCandidateByWorkspace is always a separate leaf view.',
+      reconciliation: 'frontierReconciliation describes distributions and observed shared Parent contexts over the unfiltered in-scope leaves; it neither selects a priority nor asserts active work, causal modification, owner authority, or semantic currentness',
       findings: 'Global Parent mismatches and focusIntegrityFindings use the operative-state integrity projection; neighborhood.findings alone does not establish Parent integrity. This operation does not repair artifacts',
       comparison: 'When --compare-carrier is supplied, qualified snapshot byte deltas indicate differences between two received snapshots only; they are not last-modified timestamps, global missing-workspace proof or semantic supersession.'
     }
   };
+  if (!input.brief) return result;
+  return {
+    schema: result.schema, status: result.status, scope, view,
+    entryMethodLens: result.entryMethodLens,
+    focusedSchemaContinuity: result.focusedSchemaContinuity,
+    processIdentifierCollisions: result.processIdentifierCollisions,
+    capabilityAvailability: result.capabilityAvailability,
+    summary: result.summary,
+    feed: { view, total: result.feed.total, offset: result.feed.offset, returned: result.feed.returned, hasMore: result.feed.hasMore,
+      nextCursor: result.feed.nextCursor, filter: result.feed.filter, candidateKindCounts: result.feed.candidateKindCounts,
+      interpretation: result.feed.interpretation },
+    candidates: result.candidates.map(({workspaceId,path,title,schemaId,artifactKind,topologicalLeaf,currentness,classification,focusArg,canonicalIdentifier,canonicalIdentifierBoundary}) =>
+      ({workspaceId,path,title,schemaId,artifactKind,topologicalLeaf: topologicalLeaf ?? (view === 'frontier'),currentness,classification,focusArg,
+        ...(artifactKind === 'process' && view === 'inventory' ? { canonicalIdentifier, canonicalIdentifierBoundary } : {})})),
+    focus: result.focusNeighborhood ? {
+      status: result.focusNeighborhood.status, summary: result.focusNeighborhood.summary,
+      nodes: (result.focusNeighborhood.nodes || []).map(({id,path,title,schemaId})=>({id,path,title,schemaId})),
+      findings: result.focusNeighborhood.findings,
+      parentIntegrityFindings: result.focusIntegrityFindings
+    } : null,
+    sourceRead: result.sourceRead,
+    processTopology: result.processTopology ? compactQualifiedProcessTopology(result.processTopology) : null,
+    frontierReconciliation: {
+      basis: result.frontierReconciliation.basis,
+      scopeCandidateCount: result.frontierReconciliation.scopeCandidateCount,
+      byWorkspace: result.frontierReconciliation.byWorkspace.map((ws) => ({ workspaceId: ws.workspaceId,
+        leafCandidates: ws.leafCandidates, candidateKindCounts: ws.candidateKindCounts,
+        latestCandidate: ws.latestCandidate?.focusArg || null })),
+      observedTaskInventory: {
+        total: result.frontierReconciliation.observedTaskInventory.total,
+        withoutObservedLeafCandidates: result.frontierReconciliation.observedTaskInventory.withoutObservedLeafCandidates
+      },
+      evidenceShape: { evidenceLeafCandidates: result.frontierReconciliation.evidenceShape.evidenceLeafCandidates,
+        evidenceOnlyObservedTaskContexts: result.frontierReconciliation.evidenceShape.evidenceOnlyObservedTaskContexts,
+        observedTaskContextsWithMultipleEvidenceLeaves: result.frontierReconciliation.evidenceShape.observedTaskContextsWithMultipleEvidenceLeaves },
+      recentWindow: { count: result.frontierReconciliation.recentWindow.count,
+        representedWorkspaceCount: result.frontierReconciliation.recentWindow.representedWorkspaceCount,
+        mostRepresentedWorkspace: result.frontierReconciliation.recentWindow.mostRepresentedWorkspace,
+        concentrationSignal: result.frontierReconciliation.recentWindow.concentrationSignal },
+      unresolved: result.frontierReconciliation.unresolved,
+      interpretation: result.frontierReconciliation.interpretation
+    },
+    integrity: { parentIntegrityMismatches: mismatches.length, materialErrors: materialFindings.length,
+      findings: result.integrityFindings.slice(0, 10), omitted: Math.max(0, result.integrityFindings.length - 10) },
+    carrierComparison: result.carrierComparison,
+    boundaries: { carrier: result.boundaries.carrier, source: result.boundaries.source,
+      currentness: result.boundaries.currentness, leaves: result.boundaries.leaves,
+      findings: result.boundaries.findings }
+  };
+}
+
+// An exact Role/Handoff focus can distinguish a canonical Current Schema
+// locator from a pinned, different locator before a recipient tries to
+// author a child. This is reference navigation only, NOT historical proof.
+export function projectFocusedSchemaContinuity(markdown, focusArg) {
+  const self = canonicalC14nV2SelfState(String(markdown || ''));
+  if (self.state !== 'verified') return {
+    status: 'source-self-unqualified', focusArg, sourceSelfIntegrity: self.state,
+    boundary: 'Do not infer schema equivalence or authoring authority from an unverified source.'
+  };
+  let declared;
+  try { declared = parseArtifactMarkdown(markdown).envelope.current.schema; }
+  catch { return {status:'source-schema-unparseable', focusArg, sourceSelfIntegrity:'verified'}; }
+  const schemaId = String(declared?.id || '');
+  const target = String(declared?.target || '');
+  const registered = String(schemaRegistry.byId?.get(schemaId)?.binding?.permalink || '');
+  const pinned = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[0-9a-f]{40}\/\.topics\/\.schemas\/[\w./-]+\.schema\.md$/i.test(target);
+  const status = !registered ? 'registered-schema-unavailable'
+    : target && target === registered ? 'exact-registered-target-observed'
+    : pinned ? 'different-pinned-target-requires-source-proof' : 'unqualified-schema-target';
+  return {
+    status, focusArg, schemaId, declaredTarget: target || null, registeredTarget: registered || null,
+    sourceSelfIntegrity:'verified', historicalByteEquivalence:'not-proven',
+    next: status === 'different-pinned-target-requires-source-proof'
+      ? 'Read the exact Parent and use the existing inspect-historical-schema-source operation with an independently verified immutable repository-read receipt before child authoring.'
+      : status === 'exact-registered-target-observed'
+      ? 'No schema-revision mismatch observed for this exact focused Current Schema locator. Continue normal exact Parent, Role/Holder, and Handoff audits; locator match is not sufficient authority.'
+      : 'Qualify the exact schema source and local schema registry before any authoring decision.',
+    boundary: 'A target string comparison is not schema byte equivalence, Role Holder authority, Handoff acceptance, publication, currentness or permission to mutate. draft/local remains usable for ordinary source work.'
+  };
+}
+
+// Only a selected, exact, sealed owning-context source is examined. This
+// makes process references discoverable without reverse-scanning the carrier,
+// inventing a selection field, or promoting a hyperlink to invocation.
+export function projectExplicitContextReferences({contextPath,processPath,sourceBytesByPath,recordsByPath}) {
+  const path=String(contextPath || '').trim();
+  if (!path || !recordsByPath.has(path) || !sourceBytesByPath.has(path)) return {status:'blocked',reason:'context-source-not-qualified',detail:'An exact carried and schema-typed context source is required.'};
+  const content=String(sourceBytesByPath.get(path));
+  if (canonicalC14nV2SelfState(content).state !== 'verified') return {status:'blocked',reason:'context-source-integrity-unqualified',detail:'Selected context source must have verified exact C14N self integrity.'};
+  const schemaId=String(recordsByPath.get(path)?.schemaId || '');
+  if (!['tiinex.entry.v1','tiinex.task.v1','tiinex.handoff.v1','tiinex.relation.v1','tiinex.decision.v1','tiinex.process.v1'].includes(schemaId))
+    return {status:'blocked',reason:'context-source-kind-not-authoritative',detail:'Use an exact Entry, Task, Handoff, Relation, Decision or Process artifact; carrier presence alone is not an owning context.'};
+  const refs=[];
+  for (const match of content.matchAll(/\[([^\]\n]{1,200})\]\(([^)\s]{1,1024})\)/g)) {
+    const target=match[2].split('#')[0];
+    if (!target || /^(https?:|mailto:|#)/i.test(target)) continue;
+    let resolved='';
+    if (/^[a-z0-9][a-z0-9-]*::\.topics\//i.test(target)) resolved=target.replace('::','/');
+    else if (!target.includes('::') && !target.startsWith('/')) resolved=posix.normalize(posix.join(posix.dirname(path),target));
+    if (resolved===processPath) refs.push({label:match[1],declaredTarget:match[2],resolvedTarget:resolved});
+    if (refs.length>32) return {status:'blocked',reason:'context-reference-over-limit',detail:'More than 32 exact references to the selected Process; inspect source directly.'};
+  }
+  return {status:refs.length?'exact-process-reference-observed':'no-exact-process-reference-observed',
+    contextSource:path,sourceSchemaId:schemaId,sourceSha256:createHash('sha256').update(content).digest('hex'),
+    sourceSelfIntegrity:'verified',processRoot:processPath,exactReferences:refs,
+    invocation:'not-qualified-from-link',transitionSelection:'not-qualified',executionAuthority:'not-granted',
+    interpretation:refs.length?'Exact links exist in the caller-selected sealed context; read their local section and governing authority to determine whether any constitutes an actual selection.':'The selected sealed context did not declare an exact link to this Process; this does not prove globally absent applicability.',
+    boundary:'This is exact reference navigation only. No keywords, link labels, named Required Context, proximity, Parent, Role or inventory automatically create Process applicability, transition ordering, or authorization.'};
+}
+
+// Bounded, verbatim single-line excerpts from an EXACT focused Entry only.
+// Do not infer applicability, ignore omitted qualifiers, or manufacture steps.
+export function projectSourceBoundEntryMethodLens(content, focusArg) {
+  const source = String(content || '');
+  const self = canonicalC14nV2SelfState(source);
+  if (self.state !== 'verified') return {status:'unqualified-source-integrity', focusArg,
+    sourceSelfIntegrity:self.state, boundary:'Do not use excerpts from unverified Entry source.'};
+  const heading = /^## (.+)$/gm;
+  const sections = new Map();
+  const headings = [...source.matchAll(heading)];
+  for (let i = 0; i < headings.length; i++) {
+    const begin = headings[i].index + headings[i][0].length;
+    const end = headings[i+1]?.index ?? source.length;
+    sections.set(headings[i][1],source.slice(begin,end));
+  }
+  function field(section, label, maxChars) {
+    const text = sections.get(section) || '';
+    const line = text.split('\n').find((v) => v.startsWith(`- ${label}: `));
+    if (!line) return null;
+    const full = line.slice(label.length+4).trim();
+    if (full.length <= maxChars) return {sourceSection:section,sourceField:label,verbatim:full,omittedCharacters:0};
+    const fragment = full.slice(0,maxChars);
+    const boundary = fragment.lastIndexOf(' ');
+    const value = boundary > maxChars*0.7 ? fragment.slice(0,boundary) : fragment;
+    return {sourceSection:section,sourceField:label,verbatim:value,omittedCharacters:full.length-value.length};
+  }
+  const excerpts=[field('Purpose And Scope','Purpose',280),
+    field('Preparation','Uncertainty Policy',460),
+    field('Entry Method','Method',640)].filter(Boolean);
+  return {status:excerpts.length?'verified-source-excerpts':'no-method-excerpts-observed',focusArg,
+    sourceSha256:createHash('sha256').update(source).digest('hex'),sourceSelfIntegrity:'verified',
+    excerpts,boundary:'Read the entire selected Entry before acting. These are verbatim excerpts for orientation; omitted qualifiers remain controlling. Reading or displaying this lens does not select, activate or complete the method, grant role/task authority, or establish currentness.'};
+}
+
+function exactDeclaredProcessIdentifier(content = '') {
+  // Parse only an already-existing Process Identity declaration in exact carried
+  // source text. File names, Parent trees, recency and titles are not identity.
+  const section = String(content).match(/^## Process Identity\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m);
+  if (!section) return '';
+  const matches = [...section[1].matchAll(/^- Canonical Identifier: (\S+)\s*$/gm)];
+  return matches.length === 1 ? matches[0][1] : '';
 }
 
 function blocked(reason, detail = '', findings = []) {
@@ -213,13 +494,71 @@ function diffQualifiedWorkspaceEntries(currentProvider, referenceProvider, works
   };
 }
 
+function parentNavigation(node, nodesById, mismatchNodePaths) {
+  const ancestorTrail = [];
+  const seen = new Set([node.id]);
+  const observedMismatchNodes = new Set(mismatchNodePaths.has(node.path) ? [node.path] : []);
+  let cursor = node;
+  let state = 'no-parent-observed';
+  for (let depth = 0; depth < 3; depth++) {
+    const parentIds = cursor.topology.parents || [];
+    if (parentIds.length === 0) { state = ancestorTrail.length ? 'end-of-observed-chain' : 'no-parent-observed'; break; }
+    if (parentIds.length !== 1) { state = 'multiple-parents-observed'; break; }
+    const parent = nodesById.get(parentIds[0]);
+    if (!parent) { state = 'parent-not-in-projection'; break; }
+    if (seen.has(parent.id)) { state = 'cycle-detected'; break; }
+    seen.add(parent.id);
+    if (mismatchNodePaths.has(parent.path)) observedMismatchNodes.add(parent.path);
+    ancestorTrail.push({ focusArg: parent.path, title: parent.title, artifactKind: artifactKind(parent.schemaId) });
+    cursor = parent;
+    state = 'bounded-chain';
+  }
+  if (state === 'bounded-chain' && !(cursor.topology.parents || []).length) state = 'end-of-observed-chain';
+  return { ancestorTrail, state, basis: 'operative-parent-topology-only',
+    observedParentIntegrityMismatchNodes: [...observedMismatchNodes],
+    boundary: 'Breadcrumbs are navigation hints, not integrity attestation, current work, controlling authority, or an obligation to traverse.' };
+}
+
 function artifactKind(schemaId = '') {
   const parts = String(schemaId).split('.');
-  const value = parts[1] || 'unknown';
+  const value = parts[1] === 'party' && parts[2] === 'role' ? 'role' : (parts[1] || 'unknown');
+  if (String(schemaId) === 'tiinex.transition.definition.v1') return 'transition-definition';
   return value === 'evidence' ? 'evidence' : value === 'task' ? 'task' :
     value === 'project' ? 'project' : value === 'reduction' ? 'reduction' :
     value === 'return' ? 'return' : value === 'decision' ? 'decision' :
-    value === 'entry' ? 'entry' : value === 'handoff' ? 'handoff' : 'other';
+    value === 'entry' ? 'entry' : value === 'handoff' ? 'handoff' :
+    value === 'process' ? 'process' : value === 'role' ? 'role' : value === 'policy' ? 'policy' : value === 'scaffold' ? 'scaffold' : 'other';
+}
+// A first-read census from the COMPLETE qualified carrier snapshot, independent
+// of the leaf feed, page, selected Workspace and its visible record kinds. It
+// surfaces embedded/standalone definitions without pretending they are invoked.
+function projectCarriedProcessAndTransitionAvailability(nodes, sourceBytesByPath, scope) {
+  const inScope = nodes.filter((node) => scope === 'all' || node.path.includes('/.topics/'));
+  const processes = inScope.filter((node) => node.schemaId === 'tiinex.process.v1')
+    .sort((a,b) => a.path.localeCompare(b.path));
+  const definitions = inScope.filter((node) => node.schemaId === 'tiinex.transition.definition.v1');
+  const processWorkspaces = [...new Set(processes.map((node) => node.path.split('/')[0]))].sort();
+  const definitionWorkspaces = [...new Set(definitions.map((node) => node.path.split('/')[0]))].sort();
+  const limit = 16;
+  return {
+    coverage: 'complete-qualified-carried-snapshot-within-requested-scope; independent-of-frontier-page-and-filters',
+    processRoots: processes.length,
+    processWorkspaces,
+    transitionDefinitions: definitions.length,
+    transitionDefinitionWorkspaces: definitionWorkspaces,
+    processSources: processes.slice(0, limit).map((node) => ({
+      workspaceId: node.path.split('/')[0], title: node.title, focusArg: node.path,
+      canonicalIdentifier: exactDeclaredProcessIdentifier(sourceBytesByPath.get(node.path) || '') || null
+    })),
+    omittedProcessSources: Math.max(0, processes.length - limit),
+    navigation: {
+      processInventory: '--view inventory --kind process --brief',
+      transitionDefinitionInventory: '--view inventory --kind transition-definition --brief',
+      processGraph: '--focus <exact-process-focusArg> --process-topology --brief',
+      exactSource: '--focus <exact-qualified-focusArg> --read-content --brief'
+    },
+    boundary: 'Schema-typed presence from exact carried bytes only. Definitions may be outside Process ancestry, including embedded schema directories. No applicability, currentness, invocation, Parent execution order or action authority follows from discovery.'
+  };
 }
 function candidateKindCounts(candidates) {
   const counts = {};
@@ -231,13 +570,445 @@ function workspaceDistribution(candidates) {
   for (const candidate of candidates) counts[candidate.workspaceId] = (counts[candidate.workspaceId] || 0) + 1;
   return counts;
 }
+// Read-only, filter-independent landscape of observed leaf candidates. The same
+// qualified carrier and scope produce the same baseline for every Entry or Role.
+// A grouping by Parent Task is navigational evidence, never an active-work vote.
+function reconcileObservedFrontiers(scopeCandidates, workspaceCounts, allNodes, recordsByPath, scope) {
+  const recentWindow = scopeCandidates.slice(0, 15);
+  const recentDistribution = workspaceDistribution(recentWindow);
+  const mostRepresented = Object.entries(recentDistribution).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0] || null;
+  const byKind = [...CANDIDATE_KINDS].map((kind) => {
+    const members = scopeCandidates.filter((candidate) => candidate.artifactKind === kind);
+    return { artifactKind: kind, leafCandidates: members.length,
+      workspacesRepresented: new Set(members.map((candidate) => candidate.workspaceId)).size,
+      latestCandidate: compactFrontierCandidate(members[0]) };
+  }).filter((entry) => entry.leafCandidates > 0);
+  const byWorkspace = workspaceCounts.map((workspace) => {
+    const members = scopeCandidates.filter((candidate) => candidate.workspaceId === workspace.id);
+    return { workspaceId: workspace.id, leafCandidates: members.length,
+      candidateKindCounts: candidateKindCounts(members),
+      latestCandidate: compactFrontierCandidate(members[0]),
+      representedInRecentWindow: recentDistribution[workspace.id] || 0 };
+  });
+  const observedTaskContexts = new Map();
+  let candidatesWithoutObservedTaskAncestor = 0;
+  for (const candidate of scopeCandidates) {
+    const task = candidate.artifactKind === 'task'
+      ? { focusArg: candidate.focusArg, title: candidate.title, artifactKind: 'task' }
+      : (candidate.navigation?.ancestorTrail || []).find((ancestor) => ancestor.artifactKind === 'task');
+    if (!task) { candidatesWithoutObservedTaskAncestor++; continue; }
+    const key = task.focusArg;
+    if (!observedTaskContexts.has(key)) {
+      observedTaskContexts.set(key, { task: { focusArg: key, title: task.title },
+        leafCandidates: 0, workspaceIds: new Set(), kindCounts: {},
+        newestCandidate: compactFrontierCandidate(candidate),
+        observedIntegrityMismatchCount: 0 });
+    }
+    const context = observedTaskContexts.get(key);
+    context.leafCandidates++;
+    context.workspaceIds.add(candidate.workspaceId);
+    context.kindCounts[candidate.artifactKind] = (context.kindCounts[candidate.artifactKind] || 0) + 1;
+    if ((candidate.navigation?.observedParentIntegrityMismatchNodes || []).length) context.observedIntegrityMismatchCount++;
+  }
+  const taskContexts = [...observedTaskContexts.values()].map((context) => ({
+    task: context.task, leafCandidates: context.leafCandidates,
+    workspaceIds: [...context.workspaceIds].sort(), candidateKindCounts: context.kindCounts,
+    newestCandidate: context.newestCandidate,
+    evidenceLeafCandidates: context.kindCounts.evidence || 0,
+    nonEvidenceLeafCandidates: context.leafCandidates - (context.kindCounts.evidence || 0),
+    candidatePathsWithObservedIntegrityMismatch: context.observedIntegrityMismatchCount
+  })).sort((a, b) => a.task.focusArg.localeCompare(b.task.focusArg));
+  // Keep qualified Task records in view even when they are not leaves. Their
+  // presence is neither evidence that they are active nor proof of ownership.
+  const taskByPath = new Map(taskContexts.map((context) => [context.task.focusArg, context]));
+  const taskInventory = allNodes.filter((node) => artifactKind(node.schemaId) === 'task'
+    && (scope === 'all' || node.path.includes('/.topics/')))
+    .map((node) => {
+      const related = taskByPath.get(node.path);
+      return {
+        task: { focusArg: node.path, title: node.title },
+        createdAt: String(recordsByPath.get(node.path)?.currentCreatedAt || ''),
+        topologicalLeaf: Boolean(node.topology.leaf),
+        observedLeafCandidates: related?.leafCandidates || 0,
+        evidenceLeafCandidates: related?.evidenceLeafCandidates || 0,
+        nonEvidenceLeafCandidates: related?.nonEvidenceLeafCandidates || 0,
+        latestObservedLeaf: related?.newestCandidate || null
+      };
+    }).sort((a, b) => a.task.focusArg.localeCompare(b.task.focusArg));
+  const recentEvidence = recentWindow.filter((candidate) => candidate.artifactKind === 'evidence');
+  const recentObservedTaskCounts = new Map();
+  let recentWithoutObservedTask = 0;
+  for (const candidate of recentWindow) {
+    const task = candidate.artifactKind === 'task'
+      ? { focusArg: candidate.focusArg, title: candidate.title }
+      : (candidate.navigation?.ancestorTrail || []).find((ancestor) => ancestor.artifactKind === 'task');
+    if (!task) { recentWithoutObservedTask++; continue; }
+    if (!recentObservedTaskCounts.has(task.focusArg)) recentObservedTaskCounts.set(task.focusArg, { task: { focusArg: task.focusArg, title: task.title }, leafCandidates: 0, evidenceLeafCandidates: 0 });
+    const entry = recentObservedTaskCounts.get(task.focusArg);
+    entry.leafCandidates++;
+    if (candidate.artifactKind === 'evidence') entry.evidenceLeafCandidates++;
+  }
+  const recentTaskContexts = [...recentObservedTaskCounts.values()].sort((a, b) => a.task.focusArg.localeCompare(b.task.focusArg));
+  const evidenceOnlyTaskContexts = taskContexts.filter((task) => task.evidenceLeafCandidates > 0 && task.nonEvidenceLeafCandidates === 0);
+  return {
+    basis: 'same-qualified-carrier-unfiltered-scope-independent-of-entry-role-workspace-kind-filter-and-page',
+    scopeCandidateCount: scopeCandidates.length,
+    byWorkspace, byKind,
+    recentWindow: {
+      count: recentWindow.length, createdAtBasis: 'declared-current-created-at',
+      representedWorkspaceCount: Object.keys(recentDistribution).length,
+      workspaceDistribution: recentDistribution,
+      mostRepresentedWorkspace: mostRepresented ? {workspaceId:mostRepresented[0],count:mostRepresented[1]} : null,
+      concentrationSignal: recentWindow.length && mostRepresented && mostRepresented[1] * 4 >= recentWindow.length * 3
+        ? 'recent-window-dominated-by-one-workspace-not-a-priority-indicator'
+        : 'no-single-workspace-at-or-above-three-quarters-of-recent-window',
+      evidenceLeafCandidates: recentEvidence.length,
+      nonEvidenceLeafCandidates: recentWindow.length - recentEvidence.length,
+      observedTaskContexts: recentTaskContexts,
+      withoutObservedTaskAncestor: recentWithoutObservedTask,
+      interpretation: 'Multiple recent Evidence leaves linked to one observed Task describe repeated artifacts, not independent active work fronts or new conclusions.'
+    },
+    observedTaskInventory: {
+      total: taskInventory.length, shown: taskInventory.slice(0, 40), omitted: Math.max(0, taskInventory.length - 40),
+      withoutObservedLeafCandidates: taskInventory.filter((task) => task.observedLeafCandidates === 0).length,
+      ordering: 'task-coordinate-lexicographic-for-neutral-navigation',
+      interpretation: 'Schema-classified Task records observed in qualified Workspace snapshots, including non-leaf Tasks not represented in the chronological leaf feed; individual Parent integrity may still be unresolved. Task presence, lack of observed descendant leaves, and leaf counts do not establish activity, lifecycle, authority, or importance.'
+    },
+    evidenceShape: {
+      evidenceLeafCandidates: scopeCandidates.filter((candidate) => candidate.artifactKind === 'evidence').length,
+      evidenceOnlyObservedTaskContexts: evidenceOnlyTaskContexts.length,
+      observedTaskContextsWithMultipleEvidenceLeaves: taskContexts.filter((task) => task.evidenceLeafCandidates > 1).length,
+      interpretation: 'Kind-based evidence density, not verification quality or distinct discovery/implementation progress; inspect actual contents and qualified controlling context before inferring novelty.'
+    },
+    observedTaskContexts: {
+      total: taskContexts.length, shown: taskContexts.slice(0, 12), omitted: Math.max(0, taskContexts.length - 12),
+      candidatesWithoutObservedTaskAncestor,
+      ordering: 'task-coordinate-lexicographic-for-neutral-navigation-not-work-priority'
+    },
+    unresolved: ['semantic-currentness-not-inferred', 'control-and-applicability-not-inferred',
+      'last-modified-unknown-without-qualified-snapshot-comparison',
+      'topological-leaves-do-not-enumerate-all-tasks-or-live-work',
+      'evidence-leaf-counts-do-not-establish-distinct-progress-or-verification'],
+    interpretation: 'Compare observed Task records against Task-linked leaves and Evidence density before treating repeated validation artifacts as independent work fronts. Follow relationships when useful; counts and recency indicate neither authority nor activity. No selected winner or mutation direction.'
+  };
+}
+function compactFrontierCandidate(candidate) {
+  if (!candidate) return null;
+  return { workspaceId: candidate.workspaceId, focusArg: candidate.focusArg,
+    title: candidate.title, artifactKind: candidate.artifactKind, createdAt: candidate.createdAt,
+    currentness: candidate.currentness };
+}
 function encodeFrontierCursor(value) {
-  return Buffer.from(JSON.stringify({v:1, ...value}), 'utf8').toString('base64url');
+  const {view, ...rest} = value;
+  return Buffer.from(JSON.stringify({v:2, ...rest, ...(view && view !== 'frontier' ? {view} : {})}), 'utf8').toString('base64url');
 }
 function decodeFrontierCursor(token) {
   if (!/^[A-Za-z0-9_-]{1,1024}$/.test(token)) return null;
   try {
     const result = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
-    return result?.v === 1 && encodeFrontierCursor({ offset: result.offset, scope: result.scope, fingerprint: result.fingerprint }) === token ? result : null;
+    return result?.v === 2 && encodeFrontierCursor({ offset: result.offset, scope: result.scope, view: result.view, workspaceFilter: result.workspaceFilter, kindFilter: result.kindFilter, fingerprint: result.fingerprint }) === token ? result : null;
   } catch { return null; }
+}
+
+// The concise view is a navigational, source-qualified graph, not a second
+// representation with independent semantics. Every node remains addressable by
+// exact qualified source, while verbose role/condition prose remains in the
+// default full projection or the existing exact source reader.
+function compactQualifiedProcessTopology(topology) {
+  const role = (item) => ({name:item.name,
+    minimum:item.fields?.['Minimum Count'] || '', maximum:item.fields?.['Maximum Count'] || '',
+    acquisitionPolicy:item.fields?.['Acquisition Policy'] || '',
+    targetKind:item.fields?.['Target Kind'] || '', schemaConstraint:item.fields?.['Schema Constraint'] || ''});
+  const relationEffect = (item) => ({name:item.name,
+    effect:item.fields?.Effect || '', predicateIdentifier:item.fields?.['Predicate Identifier'] || '',
+    subjectBinding:item.fields?.['Subject Binding'] || '', objectBinding:item.fields?.['Object Binding'] || '',
+    condition:item.fields?.Condition || '', directionality:item.fields?.Directionality || ''});
+  return {...topology, transitions: topology.transitions.map((item) => ({
+    path:item.path,name:item.name,schemaId:item.schemaId,parentPaths:item.parentPaths,
+    parentIntegrity:item.parentIntegrity,sourceSha256:item.sourceSha256,selfIntegrity:item.selfIntegrity,
+    readQualification:item.readQualification,canonicalIdentifier:item.canonicalIdentifier,
+    transitionFamily:item.transitionFamily,inputRoles:item.inputRoles.map(role),
+    outputRoles:item.outputRoles.map(role),
+    declaredRelationEffects:item.declaredRelationEffects.map(relationEffect)
+  })), projectionDetail:'compact-qualified-navigation; use --focus without --brief or --read-content for full typed source meaning' };
+}
+
+// Advisory comparison of exact typed role declarations already qualified by the
+// existing transition catalog. A name/type-compatible pair is NOT an edge in
+// the Process graph, an applicable Process, available data, or executable order.
+// The candidates help recipients decide which exact sources are worth reading.
+export function projectQualifiedProcessPortHints(transitions = []) {
+  const qualified = transitions.filter((t) => t.readQualification === 'canonical-transition-read-qualified');
+  const normalized = (value) => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const shape = (role) => ({name:String(role?.name || '').trim(),
+    targetKind:String(role?.fields?.['Target Kind'] || role?.targetKind || '').trim(),
+    schemaConstraint:String(role?.fields?.['Schema Constraint'] || role?.schemaConstraint || '').trim(),
+    acquisitionPolicy:String(role?.fields?.['Acquisition Policy'] || role?.acquisitionPolicy || '').trim()});
+  const consumers = qualified.flatMap((transition) => (transition.inputRoles || []).map((role) => ({
+    transitionPath:transition.path, role:shape(role)
+  }))).filter((x) => normalized(x.role.name));
+  const producers = qualified.flatMap((transition) => (transition.outputRoles || []).map((role) => ({
+    transitionPath:transition.path, role:shape(role)
+  }))).filter((x) => normalized(x.role.name));
+  // Bound the all-pairs read-only projection even for hostile but valid source material.
+  if (consumers.length + producers.length > 1024) return {
+    status:'port-declarations-over-limit',
+    summary:{qualifiedTransitions:qualified.length,matchingPortPairs:0,ambiguousPortPairs:0,inputPortsWithoutInProcessMatch:0},
+    possibleMatches:[],unmatchedInputPorts:[],omitted:{possibleMatches:0,unmatchedInputPorts:0},
+    boundary:'More than 1024 declared ports; no pairing attempted, no compatibility or executable edge asserted. Read bounded exact sources.'
+  };
+  const hints = [];
+  const unmatched = [];
+  for (const consumer of consumers) {
+    const matches = producers.filter((producer) => {
+      if (producer.transitionPath === consumer.transitionPath || normalized(producer.role.name) !== normalized(consumer.role.name)) return false;
+      if (consumer.role.targetKind && producer.role.targetKind && consumer.role.targetKind !== producer.role.targetKind) return false;
+      if (consumer.role.schemaConstraint && producer.role.schemaConstraint && consumer.role.schemaConstraint !== producer.role.schemaConstraint) return false;
+      return true;
+    });
+    if (!matches.length) unmatched.push({transitionPath:consumer.transitionPath,
+      inputRole:consumer.role.name,acquisitionPolicy:consumer.role.acquisitionPolicy,
+      interpretation:'no-exact-name-compatible-producer-within-selected-process; input-may-be-external'});
+    else for (const producer of matches) hints.push({
+      producer:producer.transitionPath, consumer:consumer.transitionPath,
+      outputRole:producer.role.name,inputRole:consumer.role.name,
+      declaredTargetKind:consumer.role.targetKind || producer.role.targetKind || null,
+      declaredSchemaConstraint:consumer.role.schemaConstraint || producer.role.schemaConstraint || null,
+      consumerCandidates:matches.length,
+      status:matches.length > 1 ? 'ambiguous-lexical-contract-match' : 'possible-lexical-contract-match',
+      boundary:'No Relation edge or execution order projected; qualified source declarations only.'
+    });
+  }
+  hints.sort((a,b)=>a.consumer.localeCompare(b.consumer)||a.producer.localeCompare(b.producer)||a.inputRole.localeCompare(b.inputRole));
+  unmatched.sort((a,b)=>a.transitionPath.localeCompare(b.transitionPath)||a.inputRole.localeCompare(b.inputRole));
+  const limit = 128;
+  return {
+    status:'advisory-exact-role-comparison-only',
+    summary:{qualifiedTransitions:qualified.length,matchingPortPairs:hints.length,
+      ambiguousPortPairs:hints.filter((h)=>h.consumerCandidates>1).length,
+      inputPortsWithoutInProcessMatch:unmatched.length},
+    possibleMatches:hints.slice(0,limit), unmatchedInputPorts:unmatched.slice(0,limit),
+    omitted:{possibleMatches:Math.max(0,hints.length-limit),unmatchedInputPorts:Math.max(0,unmatched.length-limit)},
+    boundary:'Only exact input/output role labels with non-conflicting declared targetKind and schemaConstraint are compared. No synonyms or Parent order, no runtime value qualification, no Process applicability, no relation/effect, no step selection, no authority. Read exact sources and require independently qualified semantics before acting.'
+  };
+}
+
+
+// A source-qualified decision surface over the *same* Process graph, not a
+// second planning contract or a Process selector. It records evidence and
+// missing proof separately, so an agent can decide which exact source to read
+// next without mistaking Parent ancestry for runnable ordering.
+function projectProcessQualificationMap({processRoot, sourceProcessIdentifier, identityCollision,
+  transitions, parentEdges, explicitRelationEdges, duplicateTransitionIdentities, typedCatalog, foreignChildren}) {
+  const unresolvedTransitions = transitions.filter((step) => step.readQualification !== 'canonical-transition-read-qualified');
+  const mismatches = parentEdges.filter((edge) => edge.integrity === 'historical-mismatch-observed');
+  const duplicatePaths = duplicateTransitionIdentities.flatMap((x) => x.sources);
+  const prioritizedSources = [
+    ...(identityCollision?.sources || []),
+    ...unresolvedTransitions.map((step) => step.path),
+    ...mismatches.map((edge) => edge.to),
+    ...duplicatePaths,
+    ...foreignChildren.map((child) => child.path)
+  ];
+  const distinctSources = [...new Set(prioritizedSources)].sort();
+  const MAX_LIST = 32;
+  const qualifiedCount = transitions.length - unresolvedTransitions.length;
+  // A Process source can be safe to inspect without being selected or runnable.
+  // Keep epistemic prerequisites distinct and never use Parent continuity or
+  // lexical port compatibility as a substitute for governing invocation.
+  const identityReady = Boolean(sourceProcessIdentifier) && !identityCollision;
+  const definitionBytesQualified = Boolean(transitions.length) && qualifiedCount === transitions.length;
+  const transitionIdentityUnambiguous = duplicateTransitionIdentities.length === 0;
+  const parentIntegrityReady = mismatches.length === 0;
+  const conditionalEffectDeclarations = transitions.reduce((count, step) =>
+    count + (Array.isArray(step.declaredRelationEffects) ? step.declaredRelationEffects.length : 0), 0);
+  const topologyObservation = explicitRelationEdges.length
+    ? 'explicit-relation-declarations-observed-not-executable-order'
+    : conditionalEffectDeclarations ? 'conditional-relation-effects-declared-without-qualified-execution-topology'
+    : 'no-explicit-relation-topology';
+  const unresolvedPrerequisites = [
+    ...(!identityReady ? ['exact-process-identity'] : []),
+    ...(!definitionBytesQualified ? ['typed-transition-definition-read-qualification'] : []),
+    ...(!transitionIdentityUnambiguous ? ['duplicate-transition-identity-reconciliation'] : []),
+    ...(!parentIntegrityReady ? ['parent-continuity-integrity'] : []),
+    'qualified-owning-invocation',
+    'contextual-transition-input-binding',
+    'conditional-relation-and-order-qualification',
+    'bounded-action-authorization',
+    'execution-and-outcome-evidence'
+  ];
+  return {
+    status:'read-only-qualification-observations',
+    identity:{state:!sourceProcessIdentifier?'identifier-undeclared':identityCollision?'identifier-collides-in-qualified-carrier':'no-duplicate-identifier-observed-in-qualified-carrier',
+      canonicalIdentifier:sourceProcessIdentifier,
+      exactSelectedSource:processRoot.path,
+      competingSources:(identityCollision?.sources || []).filter((path)=>path!==processRoot.path),
+      boundary:'Full exact Process source path disambiguates carriage only, not invocation or globally authoritative Process identity.'},
+    transitionDefinitions:{state:unresolvedTransitions.length?'partially-read-qualified':'all-observed-definitions-read-qualified',
+      observed:transitions.length,readQualified:qualifiedCount,unqualified:unresolvedTransitions.length,
+      interpretation:'Read qualification of typed definitions is distinct from applicability, data availability and executable transition topology.'},
+    parentContinuity:{state:mismatches.length?'historical-integrity-findings-present':'no-parent-integrity-mismatch-observed',
+      edges:parentEdges.length,mismatches:mismatches.length,
+      interpretation:'Parent edges are continuity, never inferred execution order or mandatory next steps.'},
+    relationTopology:{state:explicitRelationEdges.length?'explicit-relation-declarations-observed':'no-explicit-relation-edges-observed',
+      declaredEdges:explicitRelationEdges.length,
+      executableOrdering:'unqualified',
+      interpretation:'Even explicit Relation declarations do not independently establish a selected branch, execution, authorization or ordering.'},
+    duplicateTransitionRepresentations:duplicateTransitionIdentities.length,
+    excludedNonTransitionChildren:foreignChildren.length,
+    decisionPreflight:{
+      status:'advisory-only-not-an-execution-or-selection-gate',
+      inspection:{identity:identityReady?'exact-identifier-unambiguous':'unresolved',
+        transitionDefinitions:definitionBytesQualified?'typed-sources-read-qualified':'unresolved',
+        transitionIdentities:transitionIdentityUnambiguous?'no-duplicate-canonical-transition-ids':'duplicate-canonical-transition-identities-observed',
+        parentContinuity:parentIntegrityReady?'no-mismatch-observed':'integrity-findings-present'},
+      invocation:{state:'not-qualified-from-inventory-or-process-source',source:null},
+      transitionSelection:{state:'not-qualified-without-contextual-inputs',source:null},
+      executableTopology:{state:topologyObservation,qualification:'not-evaluated-for-execution',
+        explicitRelationEdges:explicitRelationEdges.length,conditionalEffectDeclarations},
+      actionAuthority:{state:'not-established-by-process-definition'},
+      outcome:{state:'not-observed'},
+      unresolvedPrerequisites,
+      allowedDisposition:'inspect-qualified-sources-or-investigate-or-ask-or-no-op',
+      forbiddenInferences:['parent-is-execution-order','port-match-is-relation',
+        'process-presence-is-applicability','definition-is-action-authority'],
+      boundary:'This surface reports which proof is present in the selected carried Process graph and which proof is absent. It neither creates an invocation nor chooses, orders, executes or completes Transitions.'
+    },
+    exactNextSources:distinctSources.slice(0,MAX_LIST), omittedExactNextSources:Math.max(0,distinctSources.length-MAX_LIST),
+    selection:{applicability:'unresolved-without-qualified-owning-invocation',stepSelection:'unresolved',
+      execution:'not-authorized-by-definition-carriage',
+      nextDecision:'Read exact owning Entry/Handoff/work/Relation, qualify Process applicability and data against the concrete context; then separately qualify a possible transition and actual authority. If unresolved, investigate, ask or no-op.'},
+    contractFindings:(typedCatalog.findings || []).filter((finding)=>finding.severity==='error').slice(0,8).map((finding)=>({code:finding.code,severity:finding.severity})),
+    boundary:'A review aid over exact carried source. No extra schema, selection protocol, Relation edge, Process default, branch ordering, completion, or execution permission is created.'
+  };
+}
+
+// An explicit read-only Process graph lens over the SAME qualified carrier bytes.
+// Parent is continuity, never a synthetic executable sequence. The transition
+// catalog remains the canonical read-qualification path for typed definitions.
+function projectQualifiedProcessTopology({ processRoot, nodesById, sourceBytesByPath, parsed, mismatchNodePaths, processIdentifierCollisions = [] }) {
+  const MAX_PROCESS_NODES = 256;
+  const rootContent = sourceBytesByPath.get(processRoot.path);
+  if (typeof rootContent !== 'string' || canonicalC14nV2SelfState(rootContent).state !== 'verified') {
+    return {status:'blocked',reason:'process-topology-root-integrity-unqualified',
+      detail:'The selected Process root does not have a verified exact C14N v2 self integrity declaration.'};
+  }
+  const included = new Map([[processRoot.id, processRoot]]);
+  const queue = [processRoot];
+  const foreignChildren = [];
+  // Relation artifacts can branch from a Transition via Parent while declaring
+  // their OWN typed non-Parent target. Include them as relation SOURCE facts,
+  // never as Transition Definitions or implied successor steps.
+  const relationSourceNodes = new Map();
+  while (queue.length) {
+    const node = queue.shift();
+    for (const childId of node.topology.children || []) {
+      const child = nodesById.get(childId);
+      if (!child) continue;
+      if (child.schemaId === 'tiinex.relation.v1') {
+        if (relationSourceNodes.size + included.size >= MAX_PROCESS_NODES) return {status:'blocked',reason:'process-topology-too-large', detail:`Process continuity and Relation sources exceed ${MAX_PROCESS_NODES} nodes.`};
+        relationSourceNodes.set(child.path, child);
+        continue;
+      }
+      if (child.schemaId !== 'tiinex.transition.definition.v1') {
+        foreignChildren.push({path: child.path, schemaId: child.schemaId, boundary:'not-projected-as-a-Transition-Definition-or-Relation'});
+        continue;
+      }
+      if (included.has(child.id)) continue;
+      if (included.size >= MAX_PROCESS_NODES) return {status:'blocked', reason:'process-topology-too-large', detail:`Process continuity exceeds ${MAX_PROCESS_NODES} nodes.`};
+      included.set(child.id, child);
+      queue.push(child);
+    }
+  }
+  const steps = [...included.values()].filter((node) => node.id !== processRoot.id)
+    .sort((a, b) => a.path.localeCompare(b.path));
+  const sourceFiles = steps.map((step) => ({path:step.path,content:sourceBytesByPath.get(step.path) || ''}));
+  const typedCatalog = projectPortableTransitionCatalog({files:sourceFiles,includeNative:false});
+  const definitions = new Map((typedCatalog.candidates || []).map((def) => [def.path,def]));
+  const parentEdges = steps.flatMap((step) => (step.topology.parents || [])
+    .filter((id) => included.has(id))
+    .map((id) => ({from:included.get(id).path,to:step.path,kind:'parent-continuity',
+      integrity:mismatchNodePaths.has(step.path)?'historical-mismatch-observed':'no-projected-parent-mismatch',
+      executionOrder:'not-inferred-from-parent'})));
+  // Resolve relation targets against the *complete carried snapshot*, so
+  // a sub-Process in a different qualified branch is not falsely unresolved.
+  // Limit the displayed edges to exact Relation artifacts whose Parent is
+  // inside the selected Process continuity, not every carrier Relation.
+  const relationGraph = projectPortableLineageRelationNeighborhood({
+    records:parsed.records || [], representationCoverage:'complete'
+  });
+  const relationSources = [...relationSourceNodes.values()].sort((a,b)=>a.path.localeCompare(b.path))
+    .map((node) => ({path:node.path,
+      parentPaths:(node.topology.parents || []).filter((id)=>included.has(id)).map((id)=>included.get(id).path),
+      sourceSha256:createHash('sha256').update(sourceBytesByPath.get(node.path) || '').digest('hex'),
+      selfIntegrity:canonicalC14nV2SelfState(sourceBytesByPath.get(node.path) || '').state,
+      parentIntegrity:mismatchNodePaths.has(node.path)?'historical-mismatch-observed':'no-projected-parent-mismatch',
+      interpretation:'a Relation declaration with Parent continuity, not a Transition Definition or evidence of execution'}));
+  const relationStatusByPath = new Map(relationSources.map((item)=>[item.path,item]));
+  const declaredRelationEdges = (relationGraph.edges || [])
+    .filter((edge) => edge.kind === 'relation-target' && relationStatusByPath.has(edge.from))
+    .map(({from,to,reference,declaration,resolution,qualification}) => ({from,to,reference,declaration,resolution,qualification,
+      declaringSelfIntegrity:relationStatusByPath.get(from).selfIntegrity,
+      sourceQualification:relationStatusByPath.get(from).selfIntegrity === 'verified' &&
+        qualification.declaring === 'exact' ? 'qualified-relation-source' : 'relation-source-not-fully-qualified',
+      interpretation:'explicit-source-relation-declaration; no-execution-or-applicability-inferred'}))
+    .sort((a,b)=>a.from.localeCompare(b.from)||a.reference.localeCompare(b.reference));
+  const explicitRelationEdges = declaredRelationEdges.filter((edge)=>edge.sourceQualification==='qualified-relation-source'
+    && edge.resolution.state==='resolved' && edge.qualification.target==='exact'
+    && canonicalC14nV2SelfState(sourceBytesByPath.get(edge.to) || '').state==='verified');
+  const transitions = steps.map((step) => {
+    const def = definitions.get(step.path);
+    const selfIntegrity = canonicalC14nV2SelfState(sourceBytesByPath.get(step.path) || '').state;
+    const qualified = Boolean(def?.canonicalReadQualified && selfIntegrity === 'verified');
+    return {
+      path:step.path, name:step.title, schemaId:step.schemaId,
+      parentPaths:(step.topology.parents || []).filter((id) => included.has(id)).map((id) => included.get(id).path),
+      parentIntegrity:mismatchNodePaths.has(step.path)?'historical-mismatch-observed':'no-projected-parent-mismatch',
+      sourceSha256:createHash('sha256').update(sourceBytesByPath.get(step.path) || '').digest('hex'),
+      selfIntegrity,
+      readQualification:qualified?'canonical-transition-read-qualified':
+        selfIntegrity !== 'verified' ? 'self-integrity-unqualified' : (def?.representationQualification || 'contract-unqualified'),
+      canonicalIdentifier:qualified?def.canonicalIdentifier:null,
+      transitionFamily:qualified?def.transitionFamily:null,
+      inputRoles:qualified?def.inputRoles:[], outputRoles:qualified?def.outputRoles:[],
+      declaredRelationEffects:qualified?def.relationEffects:[],
+      applicabilityMeaning:qualified?def.applicabilityMeaning:null,
+      semanticBoundary:qualified?def.semanticBoundary:null
+    };
+  });
+  const byCanonicalId = new Map();
+  for (const step of transitions) {
+    if (!step.canonicalIdentifier) continue;
+    if (!byCanonicalId.has(step.canonicalIdentifier)) byCanonicalId.set(step.canonicalIdentifier,[]);
+    byCanonicalId.get(step.canonicalIdentifier).push(step.path);
+  }
+  const duplicateTransitionIdentities = [...byCanonicalId.entries()]
+    .filter(([,paths]) => paths.length > 1)
+    .map(([canonicalIdentifier,paths]) => ({canonicalIdentifier,sources:paths.sort(),disposition:'distinct-source-representations; no-collapse-or-execution-inferred'}));
+  const sourceProcessIdentifier = exactDeclaredProcessIdentifier(rootContent) || null;
+  const identityCollision = (processIdentifierCollisions || []).find((item) => item.canonicalIdentifier === sourceProcessIdentifier) || null;
+  const processQualificationMap = projectProcessQualificationMap({processRoot, sourceProcessIdentifier, identityCollision,
+    transitions, parentEdges, explicitRelationEdges, duplicateTransitionIdentities, typedCatalog, foreignChildren});
+  return {
+    status:'qualified-loaded-graph-projection',
+    sourceProcess:{path:processRoot.path, schemaId:processRoot.schemaId,
+      canonicalIdentifier:exactDeclaredProcessIdentifier(sourceBytesByPath.get(processRoot.path)||'')||null,
+      sha256:createHash('sha256').update(rootContent).digest('hex'),selfIntegrity:'verified'},
+    summary:{transitionDefinitions:transitions.length,
+      canonicalReadQualified:transitions.filter((step)=>step.readQualification==='canonical-transition-read-qualified').length,
+      parentContinuityEdges:parentEdges.length, parentIntegrityMismatches:parentEdges.filter((edge)=>edge.integrity==='historical-mismatch-observed').length,
+      explicitNonParentRelationEdges:explicitRelationEdges.length, declaredRelationEdges:declaredRelationEdges.length,
+      relationSourceArtifacts:relationSources.length, unqualifiedRelationDeclarations:declaredRelationEdges.length-explicitRelationEdges.length,
+      duplicateCanonicalTransitionIds:duplicateTransitionIdentities.length,
+      excludedNonTransitionChildren:foreignChildren.length},
+    transitions,parentContinuityEdges:parentEdges, relationSources,declaredRelationEdges,explicitRelationEdges,duplicateTransitionIdentities,
+    portCompatibility:projectQualifiedProcessPortHints(transitions),
+    processQualificationMap,
+    excludedNonTransitionChildren:foreignChildren,
+    transitionContractAuthority:typedCatalog.contractAuthority || null,
+    transitionContractFindings:(typedCatalog.findings || []).slice(0,10),
+    qualification:{applicability:'not-evaluated',invocation:'not-selected',execution:'not-authorized',
+      executableOrdering:'not-projected',relationEffectExecution:'not-inferred'},
+    boundary:'Exact qualified carried material; Parent/graph ancestry describes semantic continuity only. Typed Transition Definition metadata and explicitly linked Relation targets remain separate from runtime selection, ordering, effects, authorization and actual execution. No implicit chain, branch selection, Role or new Process authority.'
+  };
 }

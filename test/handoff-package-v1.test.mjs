@@ -103,7 +103,7 @@ test('direct Package V1 bootstrap-only carrier stays material- and route-free wi
 function seal(text){const r=sealC14nV2Self(text);assert.equal(r.state,'sealed');return `${r.markdown}\n`;}
 async function put(root,rel,text){const p=path.join(root,...rel.split('/'));await mkdir(path.dirname(p),{recursive:true});await writeFile(p,text);return p;}
 function workspaceMarkdown(){return seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${ROOT})\n- Current\n  - Current Schema: [tiinex.workspace.v1](${WS})\n  - Created At: 2026-09-24 01:00:00\n  - Authors: Fixture\n  - Summary: Direct Package V1 fixture Workspace.\n  - Status: active/local\n\n---\n\n# Work\n\n## Workspace Entrypoints\n\n### Source\n\n- Source Kind: local-directory\n- Repository: Example/work\n- Root Path: .\n- Repo Files Discovery: on\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);}
-function taskMarkdown(){return seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${ROOT})\n- Current\n  - Current Schema: [tiinex.task.v1](${TASK})\n  - Created At: 2026-09-24 01:01:00\n  - Authors: Fixture\n  - Summary: Direct Package V1 fixture Task.\n  - Status: ready/local\n\n---\n\n# Grounding Task\n\n## Objective\n\nContinue only from exact grounded material.\n\n## Done Criteria\n\n- Exact Handoff and required context resolve.\n\n## Scope\n\n- Package V1 fixture.\n\n## Dependencies\n\n- none\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);}
+function taskMarkdown(status='ready/local'){return seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${ROOT})\n- Current\n  - Current Schema: [tiinex.task.v1](${TASK})\n  - Created At: 2026-09-24 01:01:00\n  - Authors: Fixture\n  - Summary: Direct Package V1 fixture Task.\n  - Status: ${status}\n\n---\n\n# Grounding Task\n\n## Objective\n\nContinue only from exact grounded material.\n\n## Done Criteria\n\n- Exact Handoff and required context resolve.\n\n## Scope\n\n- Package V1 fixture.\n\n## Dependencies\n\n- none\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);}
 function taskMarkdownNamed(name){return seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${ROOT})\n- Current\n  - Current Schema: [tiinex.task.v1](${TASK})\n  - Created At: 2026-09-24 01:01:00\n  - Authors: Fixture\n  - Summary: ${name} Package V1 fixture Task.\n  - Status: ready/local\n\n---\n\n# ${name} Grounding Task\n\n## Objective\n\nContinue only from exact grounded material for ${name}.\n\n## Done Criteria\n\n- Exact Handoff and required context resolve.\n\n## Scope\n\n- Package V1 fixture.\n\n## Dependencies\n\n- none\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);}
 function taskMarkdownWithParticipant(roleLabel='Sigma'){return seal(`# Continuity Context
 
@@ -228,7 +228,7 @@ function returnHandoffMarkdown({parentHandoff,anchorRef,sigmaRef}){
 `);
 }
 
-function roleMarkdown(){return seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${ROOT})\n- Current\n  - Current Schema: [tiinex.party.role.v1](${ROLE})\n  - Created At: 2026-09-24 01:03:00\n  - Authors: Fixture\n  - Summary: Anchor fixture Role.\n  - Status: ready/local\n\n---\n\n# Anchor\n\n## Role Identity\n\n- Role Label: Anchor\n- Role Kind: fixture\n\n## Role Boundary\n\n- In Scope: direct Package V1 fixture\n- Out Of Scope: remote mutation\n\n## Authority And Responsibility Boundary\n\n- May Do: execute fixture work\n- Does Not Authorize: remote mutation\n\n## Holder Relationship\n\n- Holder State: assignable per explicit session or Handoff\n- Assignment Modes: explicit-session, handoff\n\n## Interpretation Limits\n\n- Does Not Prove: durable holder identity\n- Must Not Be Treated As: broader authority\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);}
+function roleMarkdown(status='ready/local'){return seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${ROOT})\n- Current\n  - Current Schema: [tiinex.party.role.v1](${ROLE})\n  - Created At: 2026-09-24 01:03:00\n  - Authors: Fixture\n  - Summary: Anchor fixture Role.\n  - Status: ${status}\n\n---\n\n# Anchor\n\n## Role Identity\n\n- Role Label: Anchor\n- Role Kind: fixture\n\n## Role Boundary\n\n- In Scope: direct Package V1 fixture\n- Out Of Scope: remote mutation\n\n## Authority And Responsibility Boundary\n\n- May Do: execute fixture work\n- Does Not Authorize: remote mutation\n\n## Holder Relationship\n\n- Holder State: assignable per explicit session or Handoff\n- Assignment Modes: explicit-session, handoff\n\n## Interpretation Limits\n\n- Does Not Prove: durable holder identity\n- Must Not Be Treated As: broader authority\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);}
 function guidanceMarkdown(title,summary){return seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${ROOT})\n- Current\n  - Current Schema: [tiinex.task.v1](${TASK})\n  - Created At: 2026-09-24 01:04:00\n  - Authors: Fixture\n  - Summary: ${summary}.\n  - Status: ready/local\n\n---\n\n# ${title}\n\nUse exact material and fail closed.\n\n## Scope\n\n- fixture\n\n## Dependencies\n\n- none\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);}
 function handoffMarkdown({task, roleRef, processRef='', policyRef='', ordinaryRef='', rawRequired='', title='Handoff', includeReturnToReference=true}){
   const digest=validatedC14nV2PrimarySelfDigest(task);assert.equal(digest.state,'verified');
@@ -236,10 +236,10 @@ function handoffMarkdown({task, roleRef, processRef='', policyRef='', ordinaryRe
   return seal(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${ROOT})\n- Parent\n  - Parent Schema: [tiinex.task.v1](${TASK})\n  - Created At: 2026-09-24 01:01:00\n  - Trace: [Task](../task.trace.md)\n  - Origin:\n    - [relative](../task.trace.md)\n- Current\n  - Current Schema: [tiinex.handoff.v1](${HANDOFF})\n  - Created At: 2026-09-24 01:02:00\n  - Authors: Fixture\n  - Summary: ${title}.\n  - Status: ready/local\n\n---\n\n# ${title}\n\n## Handoff Parties\n\n- Purpose: exercise direct Package V1 grounding.\n- From: Anchor\n- From Kind: role\n- From Reference: [Anchor Role](${roleRef})\n- To: Anchor\n- To Kind: role\n- To Reference: [Anchor Role](${roleRef})\n\n## Transfers\n\n- execute\n  - Transfer Kind: work-and-responsibility\n  - Description: execute the bounded fixture task\n  - Controlling Artifact: [Task](../task.trace.md)\n\n## Required Context\n\n${required}\n\n## Reference Context\n\n- none\n\n## Retained Responsibilities\n\n- none\n\n## Exclusions And Dependencies\n\n- no-remote-write\n  - Kind: excluded-scope\n  - Description: no remote mutation\n\n## Completion Expectation\n\n- Signal Kind: result\n- Signal Meaning: exact grounded continuation result\n- Return To: Anchor\n${includeReturnToReference ? `- Return To Reference: [Anchor Role](${roleRef})\n` : ''}\n## Interpretation Limits\n\n- Does Not Mean: transport creates authority\n- Must Not Be Used To Claim: remote write permission\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: [Task](../task.trace.md)\n  - Value: ${digest.value}\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);
 }
 
-async function fixture({external=true,multi=false}={}){
+async function fixture({external=true,multi=false,status='ready/local'}={}){
   const root=await mkdtemp(path.join(tmpdir(),'tiinex-package-v1-test-'));
   const ext=await mkdtemp(path.join(tmpdir(),'tiinex-package-v1-material-'));
-  const workspace=workspaceMarkdown(); const task=taskMarkdown(); const role=roleMarkdown();
+  const workspace=workspaceMarkdown(); const task=taskMarkdown(status); const role=roleMarkdown(status);
   const roleRef=external?`https://github.com/Tiinex/business/blob/${COMMIT}/.topics/roles/fixture-anchor-role.trace.md`:'work::.topics/roles/anchor.trace.md';
   const processRef=external?`https://github.com/Tiinex/business/blob/${COMMIT}/.topics/processes/fixture-process.trace.md`:'';
   const policyRef=external?`https://github.com/Tiinex/business/blob/${COMMIT}/.topics/governance/fixture-policy.trace.md`:'';
@@ -273,6 +273,25 @@ test('carrier filename preserves explicit prefix + numeric lineage + exact Hando
   const child=continueHandoffCarrierLineage({prefix:'my-custom-workspace',dimension:'001-1-4-2'},3);
   assert.equal(child.prefix,'my-custom-workspace');
   assert.equal(child.dimension,'001-1-4-2-3');
+});
+
+test('Formal Handoff draft/local Task and Role remain act-ready when explicit Role handoff assignment and exact cache close',async()=>{
+  const {input}=await fixture({external:true,status:'draft/local'});
+  const manufactured=manufactureRecipientRelativeHandoffPackage(input,{verifyRoundtrip:true});
+  assert.equal(manufactured.status,'ready',JSON.stringify(manufactured.findings||[]));
+  assert.equal(manufactured.inspection.status,'valid');
+  assert.equal(manufactured.roundtrip.status,'passed');
+  assert.equal(manufactured.inspection.caches.length,1);
+  const selected=manufactured.inspection.routes[0];
+  assert.equal(selected.requiredClosure.state,'qualified');
+  const fromPhysicalZip=manufactured.bundle;
+  const reading=projectPortableGroundingReadiness({bundle:fromPhysicalZip,route:selected.pointerPath,interactionMode:'execution',includeCurrentWork:true});
+  assert.equal(reading.readiness.state,'grounded-to-act',JSON.stringify(reading.readiness));
+  assert.equal(reading.authority.state,'qualified');
+  assert.equal(reading.currentWork.frontier.some(item=>item.declaredStatus==='draft/local'),true);
+  assert.equal(selected.requiredClosure.requirements.length,2);
+  assert.equal(reading.readiness.missingEvidence.length,0);
+  assert.equal(reading.authority.holderBinding.state,'qualified');
 });
 
 test('grounding readiness recognizes child and deeper Package V1 carrier dimensions',async()=>{

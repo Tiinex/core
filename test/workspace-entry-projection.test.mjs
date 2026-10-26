@@ -10,8 +10,8 @@ import { C14N_V2_VALIDATOR_TARGET } from '../src/integrity/integrity.methodRefer
 const ROOT_SCHEMA_TARGET = currentSchemaTarget('tiinex.root.v1');
 const ROLE_SCHEMA_TARGET = currentSchemaTarget('tiinex.party.role.v1');
 
-function roleFixture(label, modes = 'explicit-session') {
-  const sealed = sealC14nV2Self(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${ROOT_SCHEMA_TARGET})\n- Current\n  - Current Schema: [tiinex.party.role.v1](${ROLE_SCHEMA_TARGET})\n  - Created At: 2026-10-01 00:00:00\n  - Authors: Fixture\n  - Summary: ${label} role.\n  - Status: active/local\n\n---\n\n# ${label} Role\n\n## Role Identity\n\n- Role Label: ${label}\n- Role Kind: fixture\n\n## Role Boundary\n\n- In Scope: fixture work\n- Out Of Scope: everything else\n\n## Authority And Responsibility Boundary\n\n- May Do: fixture work\n- Does Not Authorize: external mutation\n\n## Holder Relationship\n\n- Holder State: assignable per explicit session\n- Assignment Modes: ${modes}\n\n## Interpretation Limits\n\n- Does Not Prove: durable holder identity\n- Must Not Be Treated As: broader authority\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);
+function roleFixture(label, modes = 'explicit-session', status = 'active/local') {
+  const sealed = sealC14nV2Self(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${ROOT_SCHEMA_TARGET})\n- Current\n  - Current Schema: [tiinex.party.role.v1](${ROLE_SCHEMA_TARGET})\n  - Created At: 2026-10-01 00:00:00\n  - Authors: Fixture\n  - Summary: ${label} role.\n  - Status: ${status}\n\n---\n\n# ${label} Role\n\n## Role Identity\n\n- Role Label: ${label}\n- Role Kind: fixture\n\n## Role Boundary\n\n- In Scope: fixture work\n- Out Of Scope: everything else\n\n## Authority And Responsibility Boundary\n\n- May Do: fixture work\n- Does Not Authorize: external mutation\n\n## Holder Relationship\n\n- Holder State: assignable per explicit session\n- Assignment Modes: ${modes}\n\n## Interpretation Limits\n\n- Does Not Prove: durable holder identity\n- Must Not Be Treated As: broader authority\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`);
   assert.equal(sealed.state, 'sealed');
   return `${sealed.markdown}\n`;
 }
@@ -286,6 +286,43 @@ test('routed carrier independent Guided Entry applies selected Anchor session Ro
 });
 
 
+test('draft/local Role remains usable for exact Guided Entry role selection without granting implicit holder authority', () => {
+  const path = '.topics/roles/anchor.trace.md';
+  const fixtureInspection = (status) => ({
+    status: 'valid', findings: [],
+    carrierProjection: { status: 'ready', mode: 'workspace', routes: [], startPath: '001-1-READ-BEFORE-PROCEEDING.trace.md' },
+    workspaces: [{ workspaceId: 'business', archive: { state: 'qualified', entries: [
+      { path, data: new TextEncoder().encode(roleFixture('Anchor', 'explicit-session', status)) }
+    ] } }]
+  });
+  for (const status of ['active/local', 'draft/local']) {
+    const result = projectWorkspaceCarrierEntry({
+      inspection: fixtureInspection(status), mode: 'EXPLORE', contentSources: reusableEntrySources,
+      primaryRole: { label: 'Anchor', workspaceId: 'business', path }
+    });
+    assert.equal(result.status, 'ready', `${status}: ${result.reasonCode}`);
+    assert.match(result.transportText, /Session Role: Anchor/);
+    assert.doesNotMatch(result.transportText, /permanent holder identity|operator selected this Primary Session Role/);
+  }
+});
+
+test('draft/local Role cannot bypass explicit assignment-mode restrictions', () => {
+  const path = '.topics/roles/anchor.trace.md';
+  const inspection = {
+    status: 'valid', findings: [],
+    carrierProjection: { status: 'ready', mode: 'workspace', routes: [], startPath: '001-1-READ-BEFORE-PROCEEDING.trace.md' },
+    workspaces: [{ workspaceId: 'business', archive: { state: 'qualified', entries: [
+      { path, data: new TextEncoder().encode(roleFixture('Anchor', 'handoff', 'draft/local')) }
+    ] } }]
+  };
+  const result = projectWorkspaceCarrierEntry({
+    inspection, mode: 'EXPLORE', contentSources: reusableEntrySources,
+    primaryRole: { label: 'Anchor', workspaceId: 'business', path }
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reasonCode, 'session-role-explicit-session-not-authorized');
+});
+
 test('Guided Entry refuses a carried Role that forbids explicit-session even when selected as Primary', () => {
   const path = '.topics/roles/anchor.trace.md';
   const inspection = { status: 'valid', carrierProjection: { status: 'ready', mode: 'workspace', routes: [], startPath: '001-1-READ-BEFORE-PROCEEDING.trace.md' },
@@ -352,4 +389,25 @@ test('Start owns the qualified Guided Entry selection rules absent from the comp
   assert.match(start, /Participant N.*explicit-participation/);
   assert.match(start, /report the concrete unverified step/);
   assert.match(start, /cannot manufacture holder permanence, Handoff routing or transfer/);
+});
+
+test('qualified Role locator emitted by Tooling roundtrips as exact carried Role input, including duplicate and conflict negatives', () => {
+  const path='.topics/roles/anchor.trace.md';
+  const ref=`business::${path}`;
+  const inspection={status:'valid', findings:[], carrierProjection:{status:'ready',mode:'workspace',routes:[],startPath:'001-1-READ-BEFORE-PROCEEDING.trace.md'},workspaces:[
+    {workspaceId:'business',archive:{state:'qualified',entries:[{path,data:new TextEncoder().encode(roleFixture('Anchor'))}]}}
+  ]};
+  const fields=projectWorkspaceCarrierEntry({inspection,contentSources:reusableEntrySources,mode:'EXPLORE',primaryRole:{label:'Anchor',workspaceId:'business',artifactPath:path}});
+  assert.equal(fields.status,'ready');
+  assert.equal(fields.primaryRole.reference,ref);
+  const roundtrip=projectWorkspaceCarrierEntry({inspection,contentSources:reusableEntrySources,mode:'EXPLORE',primaryRole:fields.primaryRole});
+  assert.equal(roundtrip.status,'ready');
+  assert.equal(roundtrip.transportText,fields.transportText);
+  assert.match(roundtrip.transportText,/Primary Session Role: Anchor — carried in this package/);
+  const missing=projectWorkspaceCarrierEntry({inspection,contentSources:reusableEntrySources,mode:'EXPLORE',primaryRole:{label:'Anchor',reference:'business::.topics/roles/missing.trace.md'}});
+  assert.equal(missing.reasonCode,'session-role-material-unresolved');
+  const contradictory=projectWorkspaceCarrierEntry({inspection,contentSources:reusableEntrySources,mode:'EXPLORE',primaryRole:{label:'Anchor',reference:ref,workspaceId:'other',artifactPath:path}});
+  assert.equal(contradictory.reasonCode,'session-role-material-unresolved');
+  const repeated=projectWorkspaceCarrierEntry({inspection,contentSources:reusableEntrySources,mode:'EXPLORE',primaryRole:{label:'Anchor',reference:ref},participants:[{label:'Anchor',workspaceId:'business',artifactPath:path}]});
+  assert.equal(repeated.reasonCode,'primary-role-duplicate-participant');
 });

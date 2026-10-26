@@ -538,8 +538,16 @@ function labelFromSchemaId(id = '') {
 }
 
 function resolveParentReference(flags = {}, state = {}) {
-  if (flags['no-parent']) return '';
-  if (typeof flags.parent === 'string' && flags.parent.trim()) return normalizeParentReference(flags.parent);
+  const explicitParent = Object.prototype.hasOwnProperty.call(flags, 'parent');
+  if (flags['no-parent']) {
+    if (explicitParent) throw new Error('portable.cli.author.parent.conflicting-flags: --parent and --no-parent are mutually exclusive.');
+    return '';
+  }
+  if (explicitParent) {
+    const parent = normalizeParentReference(flags.parent);
+    if (!parent) throw new Error('portable.cli.author.parent.invalid: An explicit --parent must be a safe Workspace-relative path or qualified Workspace selector; use --no-parent for an intentionally parentless artifact.');
+    return parent;
+  }
   return normalizeWorkspaceRelativePath(state?.lastAuthoredPath || state?.selectedHandoffPath || '');
 }
 

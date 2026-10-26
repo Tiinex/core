@@ -44,3 +44,25 @@ test('a Parent with a different unqualified schema revision still fails closed',
     );
   } finally {await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('explicit unsafe Parent is rejected instead of silently producing parentless lineage', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tiinex-author-invalid-parent-'));
+  try {
+    for (const parent of ['../001-parent.trace.md', 'business::../001-parent.trace.md', '/tmp/001-parent.trace.md', ' ']) {
+      await assert.rejects(
+        author(dir, TASK, { schema: 'tiinex.task.v1', name: '001-task', parent, preflight: true }),
+        /portable\.cli\.author\.parent\.invalid/
+      );
+    }
+    await assert.rejects(
+      author(dir, TASK, { schema: 'tiinex.task.v1', name: '001-task', parent: '../001-parent.trace.md' }),
+      /portable\.cli\.author\.parent\.invalid/
+    );
+    await assert.rejects(
+      runCommonAuthorCli({ flags: { schema: 'tiinex.task.v1', workspace: dir, path: '.topics/work/publication/001-task.trace.md', parent: '.topics/work/publication/parent.trace.md', 'no-parent': true, body: path.join(dir, 'tiinex-task-v1-001-task.body.md') } }, {}),
+      /portable\.cli\.author\.parent\.conflicting-flags/
+    );
+    await assert.rejects(readFile(path.join(dir, '.topics/work/publication/001-task.trace.md'), 'utf8'), { code: 'ENOENT' });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
