@@ -92,7 +92,7 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
   const groundingBaseline = result.status === 'ready' && workspaces.length > 0 ? Object.freeze({
     ...projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--brief']),
     kind: 'shared-qualified-workspace-baseline',
-    when: 'After qualified carrier orientation for any Entry, before drawing a current-state conclusion; the Entry and Role determine subsequent bounded traversal and use.',
+    when: 'After qualified pointerless carrier orientation and before choosing or applying any Session Entry, establish a bounded semantic multi-Workspace source picture; follow exact read receipts and actual authority/currentness evidence before conclusions.',
     resultBoundary: 'Same carried snapshot means same qualified baseline candidates; topological leaves, chronology and Workspace coverage do not establish semantic currentness, authority or acceptance.'
   }) : null;
   // Existing Tooling path, not a new selection protocol: make the relevant
@@ -118,7 +118,7 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
       options: Object.freeze(['inspect-qualified-entry-catalog', 'read-and-apply-qualified-entry-method', 'inspect-qualified-work-context', 'discover-qualified-frontier-when-Explore', 'continue-explicit-carrier-parent', 'start-explicit-new-root', 'project-workspace-landing']),
       entryInventory: 'groundingNavigation.entryInventory',
       readExactEntry: 'groundingNavigation.readExactSource',
-      firstWorkBoundary: 'Orientation status ready establishes technical readiness, not a selected or completed Session Entry method. Qualify an operator-provided Entry if present, otherwise compare actual user intention with the qualified Entry catalog; read the selected Entry and apply its method. No project goal is needed to offer bounded reversible alternatives when the selected method calls for them. Scratch initialization alone is not a work result.',
+      firstWorkBoundary: 'Orientation status ready establishes technical readiness, not a selected or completed Session Entry method, and not semantic grounding. Before choosing or applying a purpose Entry, use the shared groundingBaseline and exact material reads to form a bounded cross-Workspace picture; then qualify any operator-provided Entry or select from user intent and the qualified Entry catalog. Do not use bare inventory or an Entry label as proof of understanding. Scratch initialization alone is not a work result. No project goal is required to offer bounded safe alternatives.',
       exploreDiscovery: 'exploreDiscovery',
       groundingBaseline: 'groundingBaseline',
       groundingNavigation: 'groundingNavigation',
