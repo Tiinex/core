@@ -2,7 +2,7 @@ import {readFile,writeFile,mkdir,rm,cp,realpath,stat} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {assertPublishContext,readRegistry,releasePlan,compareVersion,publishedArchiveState} from './plan.mjs';
+import {assertPublishContext,readRegistry,releasePlan,compareVersion,publishedArchiveState,releaseRegistryFrontier} from './plan.mjs';
 import {parseSemver} from './policy.mjs';
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 function run(command,args,cwd,{allowFailure=false}={}) {const r=spawnSync(command,args,{cwd,encoding:'utf8',timeout:180000,maxBuffer:32*1024*1024,shell:process.platform==='win32'&&command===npm});if(r.error||(!allowFailure&&r.status!==0))throw Error(`${command} ${args[0]} failed: ${r.error?.message||r.stderr||r.stdout}`);return r;}
@@ -16,21 +16,34 @@ export async function runRelease({cwd=process.cwd(),argv=process.argv.slice(2),e
  const pkg=JSON.parse(await readFile(path.join(cwd,'package.json'),'utf8'));
  const policy=JSON.parse(await readFile(path.join(cwd,'.github/release-policy.json'),'utf8'));
  const repository=policy.repository;
+ if(parseSemver(pkg.version).major===999)throw Error('release.placeholder-source-version');
  const registryReadOptions=command==='bootstrap'?{}:env.GITHUB_ACTIONS==='true'?{attempts:6,retryDelayMs:500}:{};
  if(pkg.repository?.url!==`git+https://github.com/${repository}.git`||!repository.startsWith('Tiinex/'))throw Error('release.repository.mismatch');
  const git=(args,opts)=>run('git',args,cwd,opts);
  const head=git(['rev-parse','HEAD']).stdout.trim();
+ const retiredPlaceholderPublications=policy.retiredPlaceholderPublications??[];
+ const frontierFor=metadata=>releaseRegistryFrontier(metadata,retiredPlaceholderPublications);
+ // Recovery must be a descendant of the accidentally published source. A
+ // lower version must never make an older or divergent revision publishable.
+ const assertRetiredAncestry=frontier=>{
+  for(const record of frontier.retired){
+   if(record.sourceCommit===head||git(['merge-base','--is-ancestor',record.sourceCommit,head],{allowFailure:true}).status!==0)throw Error('release.retirement.source-ancestry-required');
+  }
+ };
  if(command==='publish') {
   assertPublishContext(env,repository);
   const p=JSON.parse(await readFile(path.join(cwd,'.release/plan.json'),'utf8'));
   if(p.sourceCommit!==head||env.GITHUB_SHA!==head)throw Error('release.commit-changed');
   if(p.action==='skip'){console.log(JSON.stringify(p));return p;}
+  if(parseSemver(p.version).major===999)throw Error('release.placeholder-target-version');
   const file=path.resolve(cwd,p.file);if(path.dirname(file)!==path.join(cwd,'.release'))throw Error('release.archive-path');
   const bytes=await readFile(file);if(createHash('sha512').update(bytes).digest('base64')!==p.integrity.slice(7))throw Error('release.archive-tampered');
   const meta=await readRegistry(pkg.name,{...registryReadOptions,attempts:8});const existingState=publishedArchiveState(meta,{version:p.version,integrity:p.integrity});
+  const frontier=frontierFor(meta);assertRetiredAncestry(frontier);
   if(existingState.status==='collision')throw Error('release.version.collision');
   if(existingState.status==='exact'){console.log('Already published exact archive');return p;}
-  const latest=Object.values(meta.versions).filter(v=>!parseSemver(v.version).prerelease).sort((a,b)=>compareVersion(a.version,b.version)).at(-1);
+  const latest=frontier.latest;
+  if(frontier.retired.some(v=>v.version===p.version))throw Error('release.retirement.version-reuse');
   if(latest&&compareVersion(latest.version,p.version)>=0)throw Error('release.newer-version-already-published');
   const result=run(npm,['publish',file,'--ignore-scripts','--access','public','--tag','latest','--provenance'],cwd,{allowFailure:true});
   if(result.status!==0){const check=await readRegistry(pkg.name,{...registryReadOptions,attempts:10,retryDelayMs:750});const failedState=publishedArchiveState(check,{version:p.version,integrity:p.integrity});if(failedState.status==='collision')throw Error('release.version.collision-after-publish');if(failedState.status!=='exact')throw Error('release.publish.failed: '+result.stderr);}
@@ -42,7 +55,8 @@ export async function runRelease({cwd=process.cwd(),argv=process.argv.slice(2),e
  const metadata=await readRegistry(pkg.name,registryReadOptions);
  if(command==='bootstrap'&&Object.keys(metadata.versions).length)throw Error('Package exists: configure OIDC and use the master workflow, not bootstrap.');
  if(command==='bootstrap') { const check=pkg.scripts?.validate?'validate':pkg.scripts?.check?'check':'test'; run(npm,['run',check],cwd); }
- const previous=Object.values(metadata.versions).filter(v=>!parseSemver(v.version).prerelease).sort((a,b)=>compareVersion(a.version,b.version)).at(-1);
+ const frontier=frontierFor(metadata);assertRetiredAncestry(frontier);
+ const previous=frontier.latest;
  let messages=[], previousCommit=previous?.tiinexRelease?.sourceCommit||previous?.gitHead;
  if(previous) {
   if(!previousCommit||!/^[a-f0-9]{40,64}$/.test(previousCommit))throw Error('release.previous-source-unavailable: migrate registry/git baseline explicitly');
@@ -54,7 +68,7 @@ export async function runRelease({cwd=process.cwd(),argv=process.argv.slice(2),e
   }
   messages=git(['log','--format=%B%x00',`${previousCommit}..${head}`]).stdout.split('\0').filter(Boolean);
  } else messages=git(['log','-1','--format=%B']).stdout.split('\0');
- const plan=releasePlan({pkg,metadata,sourceCommit:head,messages});
+ const plan=releasePlan({pkg,metadata,sourceCommit:head,messages,retiredPlaceholderPublications});
  if(command==='preview'){console.log(JSON.stringify(plan,null,2));return plan;}
  const dir=path.join(cwd,'.release');await rm(dir,{recursive:true,force:true});await mkdir(dir);
  if(plan.action==='skip'){await writeFile(path.join(dir,'plan.json'),JSON.stringify(plan,null,2));console.log(JSON.stringify(plan));return plan;}

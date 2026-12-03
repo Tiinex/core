@@ -33,3 +33,22 @@ test('published archive state distinguishes exact idempotency, version collision
  assert.equal(publishedArchiveState(exact,{version:'0.1.0',integrity:'sha512-other'}).status,'collision');
  assert.equal(publishedArchiveState(exact,{version:'0.1.1',integrity}).status,'absent');
 });
+
+const retiredReceipt={version:'999.0.0',sourceCommit:'c'.repeat(40),integrity:'sha512-'+Buffer.alloc(64,7).toString('base64'),reason:'Known accidental placeholder publication'};
+const accidental={...pkg,version:retiredReceipt.version,tiinexRelease:{sourceCommit:retiredReceipt.sourceCommit},dist:{integrity:retiredReceipt.integrity}};
+const recoveredMeta={versions:{'0.4.2':previous,'999.0.0':accidental},'dist-tags':{latest:'999.0.0'}};
+const recoveryPlan=(extra={})=>releasePlan({pkg,metadata:recoveredMeta,sourceCommit:sha,messages:['plain fix'],retiredPlaceholderPublications:[retiredReceipt],...extra});
+test('placeholder version is never publishable merely because it was in source or registry',()=>{
+ assert.throws(()=>plan([],{...pkg,version:'999.0.0'}),/placeholder-source-version/);
+ assert.throws(()=>recoveryPlan({retiredPlaceholderPublications:[]}),/placeholder-publication-requires-explicit-recovery/);
+});
+test('exact retired publication does not set the normal release floor or suppress a corrected source',()=>{
+ const p=recoveryPlan();assert.equal(p.version,'0.4.3');assert.equal(p.previousCommit,old);assert.equal(p.previousVersion,'0.4.2');
+ assert.throws(()=>recoveryPlan({sourceCommit:retiredReceipt.sourceCommit}),/retirement.source-ancestry-required/);
+});
+test('retirement cannot hide arbitrary or different stable publications',()=>{
+ assert.throws(()=>recoveryPlan({retiredPlaceholderPublications:[{...retiredReceipt,version:'0.4.2'}]}),/retirement.invalid-policy/);
+ for(const mismatch of [{sourceCommit:'d'.repeat(40)},{integrity:'sha512-'+Buffer.alloc(64,8).toString('base64')}])assert.throws(()=>recoveryPlan({retiredPlaceholderPublications:[{...retiredReceipt,...mismatch}]}),/retirement.registry-receipt-mismatch/);
+ const later={...previous,version:'0.5.0',gitHead:'e'.repeat(40),deprecated:'deprecated does not mean retired'};
+ assert.equal(recoveryPlan({metadata:{...recoveredMeta,versions:{...recoveredMeta.versions,'0.5.0':later}}}).version,'0.5.1');
+});

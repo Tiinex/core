@@ -120,6 +120,17 @@ publicerad eller överspelad commit hoppas över. Divergerad historik, nätfel, 
 att paketet saknas. Publicering körs seriellt per repository. Avbruten körning kan
 köras om utan att en redan bekräftad publicering automatiskt skapar nästa version.
 
+## Återhämtning efter felaktigt publicerad utvecklingsversion
+
+Core 999.0.0 publicerades av misstag från `7d01453ae250541706f836b4740e8c75fd17f60e` i [Actions 47212360549](https://github.com/Tiinex/core/actions/runs/47212360549). Release-policyfilen registrerar exakt version, source commit och arkiv-SRI. Endast denna attest får undantas från den normala stabila versionsföljden. En avvikande registry-identitet eller en annan 999-version blockerar. Den ursprungliga utvecklingsversionen får inte återanvändas eller publiceras igen. En recovery-commit måste vara en efterföljare till den felaktigt publicerade committen.
+
+1. Granska och landa rättad Core på `master` med den fullständiga Git-historiken kvar.
+2. Verifiera både CI och `Publish npm` samt publiceringskvittots source commit och version. Versionsplanen beräknar nästa normala version från registry-historiken, inte från 999.0.0 och inte enbart från den rörliga `latest`-taggen. Den explicit angivna `--tag latest` i publiceringskommandot möjliggör återgången till den normala versionsserien.
+3. Låt 999.0.0 förbli en historisk publicering, inte ett giltigt releaseberoende. Eventuell depreciering är ett separat, avsiktligt registry-beslut efter bekräftad återhämtning. Ingen unpublish krävs.
+4. För extension-vscode: publicera även den granskade Native-revisionen om den inte redan finns på registry, och kör därefter extensionens `npm run release:dependencies`. Den binder faktiskt publicerade versioner och integriteter till de granskade källrevisionerna.
+
+Den här återhämtningspolicyn har lokala positiva och negativa regressionstester. Ett lyckat verkligt OIDC-publiceringskvitto för den nya revisionen är fortfarande nödvändigt; inga registry-mutationer utfördes under utarbetandet.
+
 ## Officiella referenser kontrollerade 2026-09-08
 
 https://docs.npmjs.com/trusted-publishers/

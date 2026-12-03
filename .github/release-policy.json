@@ -5,5 +5,13 @@
   "defaultBump": "patch",
   "before1Breaking": "minor",
   "explicitMajor": "[release:major]",
-  "state": "npm version metadata; sourceCommit; no auto Git commits"
+  "state": "npm version metadata; sourceCommit; no auto Git commits",
+  "retiredPlaceholderPublications": [
+    {
+      "version": "999.0.0",
+      "sourceCommit": "7d01453ae250541706f836b4740e8c75fd17f60e",
+      "integrity": "sha512-jlXMapxayVy5VFvMa2pHPBVjN0exrUCsvRUj9TNPMVYmZ4oTGs7qvcKLuWyO2OVmnmUE00lW/RGBF49jy2EmFQ==",
+      "reason": "Accidental publication of local development placeholder; GitHub Actions run 47212360549."
+    }
+  ]
 }
