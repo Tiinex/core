@@ -1,16 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { nativeEntryByName } from './helpers/native-entry-fixtures.mjs';
 import { projectExplicitContextReferences } from '../src/tooling/portable/adapters/node/carrierFrontier.discovery.js';
 
-const nativeRoot = '/mnt/data/anchor045_recovery/other-workspaces/native';
 const processPath='native/.topics/.processes/session-grounding-and-continuity/001-session-grounding-and-continuity-process.trace.md';
 const roots=[
   'native/.topics/.entries/start-entry.trace.md',
   'native/.topics/.entries/explore-entry.trace.md'
 ];
 function check(path) {
-  const text=readFileSync(`${nativeRoot}/${path.replace(/^native\//,'')}`,'utf8');
+  const text=nativeEntryByName(path.endsWith('explore-entry.trace.md') ? 'explore' : 'start');
   return projectExplicitContextReferences({contextPath:path,processPath,
     sourceBytesByPath:new Map([[path,text]]),recordsByPath:new Map([[path,{schemaId:'tiinex.entry.session.v1'}]])});
 }
@@ -24,13 +23,13 @@ for (const path of roots) test(`valid carried Session Entry ${path} is inspectab
   assert.ok(['no-exact-process-reference-observed','exact-process-reference-observed'].includes(x.status));
 });
 test('unknown fake Entry schema still blocks, rather than becoming a Process authority',()=>{
-  const path=roots[0];const text=readFileSync(`${nativeRoot}/${path.replace(/^native\//,'')}`,'utf8');
+  const path=roots[0];const text=nativeEntryByName(path.endsWith('explore-entry.trace.md') ? 'explore' : 'start');
   const x=projectExplicitContextReferences({contextPath:path,processPath,
     sourceBytesByPath:new Map([[path,text]]),recordsByPath:new Map([[path,{schemaId:'tiinex.entry.unrecognized.v1'}]])});
   assert.equal(x.status,'blocked');assert.equal(x.reason,'context-source-kind-not-authoritative');
 });
 test('existing legacy generic Entry schema remains eligible as before',()=>{
-  const path=roots[0];const text=readFileSync(`${nativeRoot}/${path.replace(/^native\//,'')}`,'utf8');
+  const path=roots[0];const text=nativeEntryByName(path.endsWith('explore-entry.trace.md') ? 'explore' : 'start');
   const x=projectExplicitContextReferences({contextPath:path,processPath,
     sourceBytesByPath:new Map([[path,text]]),recordsByPath:new Map([[path,{schemaId:'tiinex.entry.v1'}]])});
   assert.notEqual(x.status,'blocked');assert.equal(x.executionAuthority,'not-granted');

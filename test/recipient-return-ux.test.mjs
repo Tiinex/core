@@ -11,6 +11,7 @@ import { sealC14nV2Self } from '../src/integrity/integrity.c14nV2.js';
 import { initializePortableNodeRuntime } from '../src/tooling/portable/adapters/node/portableRuntime.initialize.js';
 import { portableCanonicalBootstrapRuntime } from '../src/tooling/portable/schema/bootstrap/canonical.pack.js';
 import { fileURLToPath } from 'node:url';
+import { currentSchemaTarget } from './helpers/current-schema-targets.mjs';
 
 const anchorRef='https://github.com/Tiinex/business/blob/a66906eef7f0033eb12893f92910336f82d01afa/.topics/roles/001-1-1-1-1-1-anchor-canonical-holder-cutover-role.trace.md';
 const sigmaRef='https://github.com/Tiinex/business/blob/a66906eef7f0033eb12893f92910336f82d01afa/.topics/roles/001-4-1-sigma-canonical-holder-cutover-role.trace.md';
@@ -28,7 +29,7 @@ function incomingHandoff(){
 
 - Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.schemas/tiinex.root.v1.schema.md)
 - Current
-  - Current Schema: [tiinex.handoff.v1](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.schemas/coordination/handoff/tiinex.handoff.v1.schema.md)
+  - Current Schema: [tiinex.handoff.v1](${currentSchemaTarget('tiinex.handoff.v1')})
   - Created At: 2026-09-24 19:00:00
   - Authors: Anchor
   - Summary: Anchor To Anchor — Work

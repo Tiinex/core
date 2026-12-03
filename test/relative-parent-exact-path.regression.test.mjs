@@ -7,7 +7,8 @@ import { inspectPortableLineageIntegrity } from '../src/tooling/portable/lineage
 import { projectPortableEditorAssistance } from '../src/tooling/portable/editor/editor.assistance.js';
 import { sealC14nV2Self, canonicalC14nV2SelfState } from '../src/integrity/integrity.c14nV2.js';
 
-const business = '/mnt/data/current-diagnostic-probe/business';
+import { businessFixtureRoot } from './helpers/business-fixtures.mjs';
+const business = businessFixtureRoot;
 function files(folder){return readdirSync(folder,{withFileTypes:true}).flatMap(item => item.isDirectory() ? files(path.join(folder,item.name)) : item.isFile() && item.name.endsWith('.trace.md') ? [path.join(folder,item.name)] : []);}
 function sourceRecords(){return files(path.join(business,'.topics')).map(file=>({ path:path.relative(business,file).split(path.sep).join('/'), markdown:readFileSync(file,'utf8') }));}
 const childPath = '.topics/initiatives/001-2-1-public-challenge-closure-and-bounty-decision-task.trace.md';

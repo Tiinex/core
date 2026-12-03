@@ -10,7 +10,8 @@ const native = process.env.TIINEX_TEST_NATIVE_ROOT || path.resolve(process.cwd()
 const loaded = await discoverLocalTiinexContentSource({ root: native, kind: 'explicit-runtime-content-root' });
 const rt = await initializePortableNodeRuntime({ runtimeRoot: process.cwd(), contentRoots: [native], trustedExecutableSourceIds: [loaded.source.id], discoverBundled: false, discoverInstalled: false });
 assert.equal(rt.status,'ready');
-const dir=path.join(process.env.TIINEX_TEST_BUSINESS_ROOT || path.resolve(process.cwd(), '..', 'business'), '.topics', 'initiatives');
+import { businessFixtureRoot } from './helpers/business-fixtures.mjs';
+const dir=path.join(businessFixtureRoot, '.topics', 'initiatives');
 function rec(name) { return {path:'.topics/initiatives/'+name, markdown:fs.readFileSync(path.join(dir,name),'utf8')}; }
 const exact=rec('001-initiatives.trace.md');
 const child=rec('001-2-public-trust-contribution-governance-task.trace.md');

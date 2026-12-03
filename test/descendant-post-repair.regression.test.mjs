@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {projectPortableEditorAssistance} from '../src/tooling/portable/editor/editor.assistance.js';
 import {canonicalC14nV2SelfState} from '../src/integrity/integrity.c14nV2.js';
-const root=path.resolve(process.env.TIINEX_TEST_BUSINESS_ROOT || '../business');
+import { businessFixtureRoot } from './helpers/business-fixtures.mjs';
+const root=businessFixtureRoot;
 const dir=path.join(root,'.topics','initiatives');
 const names=['001-initiatives.trace.md','001-2-public-trust-contribution-governance-task.trace.md','001-2-1-public-challenge-closure-and-bounty-decision-task.trace.md'];
 const records=names.map(name=>({path:'.topics/initiatives/'+name,markdown:fs.readFileSync(path.join(dir,name),'utf8')}));
@@ -34,7 +35,8 @@ test('independently repaired Parent has a separately qualified optional descenda
 test('unavailable descendant blocks all-or-nothing cascade',()=>{
  const selected=projectPortableEditorAssistance({records,focusPath:focus,selectedParentPath:records[0].path}).documents[0].actions.find(x=>x.id==='relocate-selected-parent-and-self-seal');
  assert.ok(selected);
- const corrupted=records[2].markdown.replace(/  - Trace: \[Public Trust, Contribution And Governance Surface\]\([^)]*\)/,'  - Trace: [Unknown](missing.trace.md)');
+ const corrupted=records[2].markdown.replace(/^(  - Trace: )\[[^\n]+\]\([^\n]+\)$/m,'$1[Unknown](missing.trace.md)');
+ assert.notEqual(corrupted,records[2].markdown,'negative control actually changes the exact Parent locator');
  const result=projection([records[0],{...records[1],markdown:selected.replacementMarkdown},{...records[2],markdown:corrupted}]);
  assert.equal(result.actions.some(a=>a.id==='refresh-descendant-integrity'),false,'never infer an ambiguous child Parent');
 });

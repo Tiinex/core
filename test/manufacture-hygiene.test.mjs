@@ -85,7 +85,8 @@ test('pointerless filename is a safe transport label, exposes only generic trans
   assert.equal(receipt.humanOutput.normalInlineRouting?.kind, 'transport-text');
   assert.equal(receipt.humanOutput.normalInlineRouting?.authority, 'qualified-package-start-only');
   assert.match(receipt.humanOutput.normalInlineRouting?.content || '', /Start:\n001-1-READ-BEFORE-PROCEEDING\.trace\.md/);
-  assert.match(receipt.humanOutput.normalInlineRouting?.content || '', /pointerless Workspace carrier/);
+  assert.match(receipt.humanOutput.normalInlineRouting?.content || '', /Cold start: read Start directly/);
+  assert.doesNotMatch(receipt.humanOutput.normalInlineRouting?.content || '', /pointerless Workspace carrier/);
   assert.equal(/Continue from:/i.test(receipt.humanOutput.normalInlineRouting?.content || ''), false);
   assert.equal(receipt.humanOutput.presentation?.recipientLabel, '');
   for (const filename of ['../escape.handoff-package.zip', 'CON.handoff-package.zip', 'C:\\bad.handoff-package.zip', 'bad:ads.handoff-package.zip']) {

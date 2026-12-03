@@ -17,7 +17,9 @@ import {
 } from '../src/tooling/portable/reduction/reduction.shared.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const validRedaction = await readFile(path.join(here, 'fixtures/reduction-redaction/redaction-valid.trace.md'), 'utf8');
+import { currentSchemaTarget } from './helpers/current-schema-targets.mjs';
+const historicalRedaction = await readFile(path.join(here, 'fixtures/reduction-redaction/redaction-valid.trace.md'), 'utf8');
+const validRedaction = reseal(historicalRedaction.replace(/^(  - Parent Schema: \[tiinex\.reduction\.v1\]\()[^)]+(\))$/m, `$1${currentSchemaTarget('tiinex.reduction.v1')}$2`));
 const COMMIT = 'a66906eef7f0033eb12893f92910336f82d01afa';
 
 function reseal(markdown) {
@@ -49,7 +51,13 @@ test('Redaction schema source qualifies while ordinary create remains undeclared
   assert.ok(codes.has('creation.renderer.missing'));
 });
 
-test('Tooling-produced Redaction validates and legacy Allowed Shapes domains fail closed', () => {
+test('historical Redaction cannot silently become a candidate with unqualified Parent schema authority', () => {
+  const result = validatePortableDraft({ path: '.topics/testing/historical-redaction.trace.md', schemaId: 'tiinex.redaction.v1', markdown: historicalRedaction });
+  assert.equal(result.status, 'invalid');
+  assert.ok(result.findings.some(item => item.code === 'schema.reference.target-unqualified' && item.params?.field === 'Parent Schema'));
+});
+
+test('current-schema synthetic Redaction validates and legacy Allowed Shapes domains fail closed', () => {
   const valid = validatePortableDraft({
     path: '.topics/testing/redaction-valid.trace.md',
     schemaId: 'tiinex.redaction.v1',

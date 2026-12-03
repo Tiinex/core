@@ -7,9 +7,8 @@ import { projectPortableAgentRoleSync } from '../src/tooling/portable/agent.role
 import { runPortableAgentRoleSyncNode } from '../src/tooling/portable/adapters/node/agent.roleSync.node.js';
 import { sealC14nV2Self } from '../src/integrity/integrity.c14nV2.js';
 
-const ROLE = process.env.TIINEX_TEST_BUSINESS_ROOT
- ? path.join(process.env.TIINEX_TEST_BUSINESS_ROOT,'.topics/roles/001-1-1-1-1-1-anchor-canonical-holder-cutover-role.trace.md')
- : '/mnt/data/tiinex-project-business/.topics/roles/001-1-1-1-1-1-anchor-canonical-holder-cutover-role.trace.md';
+import { businessFixtureRoot } from './helpers/business-fixtures.mjs';
+const ROLE = path.join(businessFixtureRoot,'.topics/roles/001-1-anchor-role.trace.md');
 const TARGET = '.github/agents/tiinex-anchor.agent.md';
 
 test('Core Role agent projection does not grant role holder or execute tools; preserves human edits', async () => {
@@ -24,7 +23,7 @@ test('Core Role agent projection does not grant role holder or execute tools; pr
   const next=projectPortableAgentRoleSync({roleMarkdown:role,rolePath:ROLE,targetPath:TARGET,currentMarkdown:withCustom});
   assert.equal(next.status,'ready'); assert.equal(next.action,'noop'); assert.equal(next.outputMarkdown,withCustom);
   // A genuinely newer exact Role snapshot regenerates only the owned body.
-  const changedRole=sealC14nV2Self(role.replace('Role Kind: Tiinex architecture', 'Role Kind: Tiinex bounded architecture'));
+  const changedRole=sealC14nV2Self(role.replace('Role Kind: Tiinex cross-Workspace architecture', 'Role Kind: Tiinex bounded architecture'));
   assert.equal(changedRole.state,'sealed');
   const updated=projectPortableAgentRoleSync({roleMarkdown:changedRole.markdown,rolePath:ROLE,targetPath:TARGET,currentMarkdown:withCustom});
   assert.equal(updated.status,'ready'); assert.equal(updated.action,'replace');

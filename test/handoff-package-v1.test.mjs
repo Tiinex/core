@@ -95,7 +95,7 @@ test('direct Package V1 bootstrap-only carrier stays material- and route-free wi
   assert.match(startText, /read-content/);
   assert.match(startText, /An assistant-selected method is a transparent session-level working choice/);
   assert.match(startText, /prefer Getting Started when qualified and applicable/);
-  assert.match(startText, /If no such owner exists, normally initialize an isolated, reversible scratch Workspace/);
+  assert.match(startText, /normally initialize an isolated reversible session scratch Workspace/);
   assert.match(startText, /Previous chat content is not qualified lineage retroactively/);
   assert.doesNotMatch(human.normalInlineRouting.content, /When no Session Entry was explicitly selected/);
 });

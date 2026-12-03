@@ -13,7 +13,11 @@ import { runCommonAuthorCli } from '../src/tooling/portable/adapters/cli/cli.com
 import { parseRoleMaterial } from '../src/tooling/portable/handoff/coldStartQualification.materials.js';
 import { projectHolderBindingAuthorization } from '../src/tooling/portable/grounding/grounding.holderBindingAuthorization.js';
 const NATIVE_ROOT = path.resolve(process.env.TIINEX_TEST_NATIVE_ROOT || fileURLToPath(new URL('../../native', import.meta.url)));
-const BUSINESS_ROOT = path.resolve(process.env.TIINEX_TEST_BUSINESS_ROOT || fileURLToPath(new URL('../../business', import.meta.url)));
+import { businessFixtureRoot } from './helpers/business-fixtures.mjs';
+import { inspectPortableHistoricalSchemaSource } from '../src/tooling/portable/schema/schema.historicalSource.inspect.js';
+import { PORTABLE_HOST_ACTION_RECEIPT_SCHEMA_ID } from '../src/tooling/portable/host/tool.bindings.js';
+import { currentSchemaMarkdown, currentSchemaSourcePath } from './helpers/current-schema-targets.mjs';
+const BUSINESS_ROOT = businessFixtureRoot;
 const binding = JSON.parse(await readFile(path.join(NATIVE_ROOT, '.topics', '.schemas', 'party', 'role', 'tiinex.party.role.v1.schema.json'), 'utf8'));
 const runtimeProjection = JSON.parse(await readFile(path.join(NATIVE_ROOT, '.topics', '.schemas', 'party', 'role', 'tiinex.party.role.v1.schema.runtime.json'), 'utf8'));
 
@@ -21,7 +25,10 @@ const ROLE_SCHEMA_SHA = '2887aef16cf827b78fe38c1a2ba97cb5820d79049729d2cf8696ecf
 const EXACT_PRE_MIGRATION_AXIOM_SHA = 'f17e74db07c6a2d1288119c330a20b3b19cd0eb01f6a2c9f207d21102d9488d5';
 const EXACT_PRE_MIGRATION_AXIOM_PARENT = new URL('./fixtures/roles/001-2-axiom-role.pre-migration.trace.md', import.meta.url);
 const EXACT_PRE_MIGRATION_AXIOM_REFERENCE = 'https://github.com/Tiinex/business/blob/0123456789abcdef0123456789abcdef01234567/.topics/roles/001-2-axiom-role.trace.md';
-const HISTORICAL_SCHEMA_TARGET = 'https://example.invalid/historical/tiinex.party.role.v1.schema.md';
+// Synthetic immutable locator for the byte-equivalent historical-schema test only.
+const HISTORICAL_SCHEMA_COMMIT = '0123456789abcdef0123456789abcdef01234567';
+const HISTORICAL_SCHEMA_PATH = currentSchemaSourcePath('tiinex.party.role.v1');
+const HISTORICAL_SCHEMA_TARGET = `https://github.com/Tiinex/docs/blob/${HISTORICAL_SCHEMA_COMMIT}/${HISTORICAL_SCHEMA_PATH}`;
 const CURRENT_ROLE_SCHEMA_TARGET = binding.permalink;
 const VALUES = Object.freeze({
   'Role Label': 'Historical Loom',
@@ -40,11 +47,11 @@ function roleBody(assignmentModes = VALUES['Assignment Modes'], includeAssignmen
   return `# Loom Role\n\n## Role Identity\n\n- Role Label: ${VALUES['Role Label']}\n- Role Kind: ${VALUES['Role Kind']}\n\n## Role Boundary\n\n- In Scope: ${VALUES['In Scope']}\n- Out Of Scope: ${VALUES['Out Of Scope']}\n\n## Authority And Responsibility Boundary\n\n- May Do: ${VALUES['May Do']}\n- Does Not Authorize: ${VALUES['Does Not Authorize']}\n\n## Holder Relationship\n\n- Holder State: ${VALUES['Holder State']}${includeAssignmentModes ? `\n- Assignment Modes: ${assignmentModes}` : ''}\n\n## Interpretation Limits\n\n- Does Not Prove: ${VALUES['Does Not Prove']}\n- Must Not Be Treated As: ${VALUES['Must Not Be Treated As']}`;
 }
 
-function historicalParentMarkdown() {
+function historicalParentMarkdown(target = HISTORICAL_SCHEMA_TARGET) {
   const contract = buildArtifactCreationContract({ schemaId: 'tiinex.party.role.v1', transitionType: 'create-artifact' });
   assert.equal(contract.status, 'ready');
   const current = renderArtifactCreationDraftMarkdown(contract, { values: VALUES, title: 'Historical Loom', summary: 'Historical Loom', createdAt: '2026-09-01T10:00:00Z' });
-  const changed = current.replace(/^  - Current Schema: .*$/m, `  - Current Schema: [tiinex.party.role.v1](${HISTORICAL_SCHEMA_TARGET})`);
+  const changed = current.replace(/^  - Current Schema: .*$/m, `  - Current Schema: [tiinex.party.role.v1](${target})`);
   const resealed = sealC14nV2Self(changed);
   assert.equal(resealed.state, 'sealed');
   return `${resealed.markdown}\n`;
@@ -105,10 +112,15 @@ test('Role Assignment Modes validator accepts only exact canonical serialization
 
 
 test('current Business Sigma Role authority is consumed from canonical schema qualification, not raw Assignment Modes parsing', async () => {
-  const legacyPath = path.join(BUSINESS_ROOT, '.topics', 'roles', '001-4-1-sigma-canonical-holder-cutover-role.trace.md');
-  const currentPath = path.join(BUSINESS_ROOT, '.topics', 'roles', '001-4-1-1-sigma-role-canonical-assignment-modes-qualification-continuation.trace.md');
-  const legacy = parseRoleMaterial({ path: legacyPath, markdown: await readFile(legacyPath, 'utf8') });
-  const current = parseRoleMaterial({ path: currentPath, markdown: await readFile(currentPath, 'utf8') });
+  const currentPath = path.join(BUSINESS_ROOT, '.topics', 'roles', '001-4-sigma-role.trace.md');
+  const currentMarkdown = await readFile(currentPath, 'utf8');
+  // Deliberately invalid synthetic legacy-style serialization; not a historical Business source.
+  const legacyMarkdown = currentMarkdown.replace('- Assignment Modes: handoff, explicit-participation', '- Assignment Modes: handoff,explicit-participation');
+  assert.notEqual(legacyMarkdown, currentMarkdown);
+  const legacySeal = sealC14nV2Self(legacyMarkdown);
+  assert.equal(legacySeal.state, 'sealed');
+  const legacy = parseRoleMaterial({ path: 'synthetic-legacy-sigma-role.trace.md', markdown: legacySeal.markdown });
+  const current = parseRoleMaterial({ path: currentPath, markdown: currentMarkdown });
   assert.equal(legacy?.canonicalQualification?.state, 'unresolved');
   assert.ok((legacy?.canonicalQualification?.findings || []).some((finding) => finding.code === 'party.role.assignmentModes.invalid'));
   assert.equal(current?.canonicalQualification?.state, 'qualified');
@@ -143,9 +155,22 @@ test('common author preserves exact historical Role Parent schema locator while 
     const parentPath = path.join(dir, '.topics', 'roles', '001-historical-role.trace.md');
     const bodyPath = path.join(dir, 'body.md');
     await import('node:fs/promises').then(({ mkdir }) => mkdir(path.dirname(parentPath), { recursive: true }));
-    await writeFile(parentPath, historicalParentMarkdown(), 'utf8');
+    const parentMarkdown = historicalParentMarkdown();
+    await writeFile(parentPath, parentMarkdown, 'utf8');
     await writeFile(bodyPath, roleBody(), 'utf8');
-    const result = await runCommonAuthorCli({ flags: { workspace: dir, schema: 'tiinex.party.role.v1', path: '.topics/roles/001-1-current-role.trace.md', body: bodyPath, parent: '.topics/roles/001-historical-role.trace.md', 'created-at': '2026-09-15T20:30:00Z', authors: 'Loom' } }, {});
+    const flags = { workspace: dir, schema: 'tiinex.party.role.v1', path: '.topics/roles/001-1-current-role.trace.md', body: bodyPath, parent: '.topics/roles/001-historical-role.trace.md', 'created-at': '2026-09-15T20:30:00Z', authors: 'Loom' };
+    await assert.rejects(runCommonAuthorCli({ flags }, {}), /schema-revision-unqualified/);
+    const tool = { id: 'github-test-fixture', name: 'GitHub fetch fixture', description: 'Synthetic read in regression only' };
+    const inspected = inspectPortableHistoricalSchemaSource({ markdown: parentMarkdown, availableTools: [tool] });
+    assert.equal(inspected.status, 'unresolved');
+    const step = inspected.hostAction.steps[0];
+    const proof = { availableTools: [tool], hostPlan: inspected.hostAction, hostReceipt: {
+      schema: PORTABLE_HOST_ACTION_RECEIPT_SCHEMA_ID, actionId: inspected.hostAction.actionId, action: inspected.hostAction.action,
+      steps: [{ stepId: step.stepId, toolId: tool.id, status: 'completed', normalized: { files: [{ path: HISTORICAL_SCHEMA_PATH, content: currentSchemaMarkdown('tiinex.party.role.v1'), source: { repository: 'Tiinex/docs', ref: HISTORICAL_SCHEMA_COMMIT, commit: HISTORICAL_SCHEMA_COMMIT, path: HISTORICAL_SCHEMA_PATH } }] } }]
+    } };
+    const proofFile = path.join(dir, 'proof.json');
+    await writeFile(proofFile, JSON.stringify(proof));
+    const result = await runCommonAuthorCli({ flags: { ...flags, 'historical-parent-proof': proofFile } }, {});
     assert.equal(result.status, 'qualified', JSON.stringify(result.actionableFindings || result.findingSummary));
     const candidate = await readFile(path.join(dir, '.topics', 'roles', '001-1-current-role.trace.md'), 'utf8');
     assert.match(candidate, new RegExp(`Parent Schema: \\[tiinex\\.party\\.role\\.v1\\]\\(${HISTORICAL_SCHEMA_TARGET.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`));
@@ -154,7 +179,7 @@ test('common author preserves exact historical Role Parent schema locator while 
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('common author qualifies a continuation from the exact pre-migration Axiom Role without revalidating historical bytes as the current Role revision', async () => {
+test('common author blocks an unproved exact pre-migration Axiom Role schema revision without rewriting historical bytes', async () => {
   const parentMarkdown = await readFile(EXACT_PRE_MIGRATION_AXIOM_PARENT, 'utf8');
   assert.equal(Buffer.byteLength(parentMarkdown, 'utf8'), 4803);
   assert.equal(createHash('sha256').update(parentMarkdown, 'utf8').digest('hex'), EXACT_PRE_MIGRATION_AXIOM_SHA);
@@ -164,7 +189,7 @@ test('common author qualifies a continuation from the exact pre-migration Axiom 
   try {
     const bodyPath = path.join(dir, 'body.md');
     await writeFile(bodyPath, axiomCurrentRoleBody(), 'utf8');
-    const result = await runCommonAuthorCli({ flags: {
+    await assert.rejects(runCommonAuthorCli({ flags: {
       workspace: dir,
       schema: 'tiinex.party.role.v1',
       path: '.topics/roles/001-2-1-axiom-role.trace.md',
@@ -174,14 +199,9 @@ test('common author qualifies a continuation from the exact pre-migration Axiom 
       'parent-reference': EXACT_PRE_MIGRATION_AXIOM_REFERENCE,
       'created-at': '2026-09-15T21:00:00Z',
       authors: 'Loom'
-    } }, {});
-    assert.equal(result.status, 'qualified', JSON.stringify(result.actionableFindings || result.findingSummary));
-    assert.equal(result.artifact.parentPath, 'business::.topics/roles/001-2-axiom-role.trace.md');
-    assert.ok(Number(result.findingSummary?.counts?.warning || 0) >= 1, JSON.stringify(result.findingSummary));
-
-    const candidate = await readFile(path.join(dir, '.topics', 'roles', '001-2-1-axiom-role.trace.md'), 'utf8');
-    assert.match(candidate, new RegExp(`Trace: \\[001-2-axiom-role\\.trace\\.md\\]\\(${EXACT_PRE_MIGRATION_AXIOM_REFERENCE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`));
-    assert.match(candidate, /- Assignment Modes: explicit-session, handoff/);
+    } }, {}), /schema-revision-unqualified/);
+    await assert.rejects(readFile(path.join(dir, '.topics', 'roles', '001-2-1-axiom-role.trace.md'), 'utf8'), { code: 'ENOENT' });
+    assert.equal(await readFile(EXACT_PRE_MIGRATION_AXIOM_PARENT, 'utf8'), parentMarkdown);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -217,7 +237,7 @@ test('common Role authoring fails closed for missing or invalid Assignment Modes
       const parentPath = path.join(dir, '.topics', 'roles', '001-historical-role.trace.md');
       const bodyPath = path.join(dir, 'body.md');
       await import('node:fs/promises').then(({ mkdir }) => mkdir(path.dirname(parentPath), { recursive: true }));
-      await writeFile(parentPath, historicalParentMarkdown(), 'utf8');
+      await writeFile(parentPath, historicalParentMarkdown(CURRENT_ROLE_SCHEMA_TARGET), 'utf8');
       await writeFile(bodyPath, body, 'utf8');
       const result = await runCommonAuthorCli({ flags: { workspace: dir, schema: 'tiinex.party.role.v1', path: '.topics/roles/001-1-current-role.trace.md', body: bodyPath, parent: '.topics/roles/001-historical-role.trace.md', 'created-at': '2026-09-15T20:30:00Z', authors: 'Loom' } }, {});
       assert.equal(result.status, 'blocked');

@@ -5,12 +5,26 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
     timeout-minutes: 20
+    env:
+      TIINEX_TEST_NATIVE_ROOT: ${{ github.workspace }}/native
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          path: core
           fetch-depth: 0
           ref: ${{ github.sha }}
+          persist-credentials: false
+      # Explicit, immutable first-party content input; not a Core runtime dependency.
+      - name: Checkout qualified Native test content
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Tiinex/native
+          ref: 8cafc9bf6ecf7c153645af94fda498130ddd5a16
+          path: native
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
