@@ -13,8 +13,9 @@ export function auditPortableRecoveryAcceptance(input = {}) {
   if (findings.some((item) => item.severity === 'error')) return auditResult('blocked', [], findings, basisInspection, candidateInspection, input);
 
   const candidateIds = [...new Set((candidateInspection.workspaces || []).map((item) => normalizeId(item.workspaceId)).filter(Boolean))].sort();
+  const basisIds = [...new Set((basisInspection.workspaces || []).map((item) => normalizeId(item.workspaceId)).filter(Boolean))].sort();
   const requestedIds = [...new Set([...(input.workspaceIds || input.selectedWorkspaceIds || [])].map(normalizeId).filter(Boolean))].sort();
-  const ids = requestedIds.length ? requestedIds : candidateIds;
+  const ids = requestedIds.length ? requestedIds : [...new Set([...basisIds, ...candidateIds])].sort();
   const expectedRemovals = normalizeExpectedRemovals(input.expectedRemovals || {});
   const workspaces = ids.map((workspaceId) => auditWorkspace({ workspaceId, basisInspection, candidateInspection, expectedRemovals, findings }));
   for (const workspaceId of requestedIds) if (!candidateIds.includes(workspaceId)) findings.push(finding('error', 'portable.recovery-acceptance.workspace-unresolved', 'Explicitly requested candidate Workspace is not present in the qualified candidate carrier.', { workspaceId }));
@@ -23,12 +24,13 @@ export function auditPortableRecoveryAcceptance(input = {}) {
 }
 
 function auditWorkspace({ workspaceId, basisInspection, candidateInspection, expectedRemovals, findings }) {
-  const basisProvider = handoffWorkspaceProviderForId(basisInspection.workspaceByteProvider, workspaceId);
+  const basisPresent = (basisInspection.workspaces || []).some((item) => normalizeId(item.workspaceId) === workspaceId);
+  const basisProvider = basisPresent ? handoffWorkspaceProviderForId(basisInspection.workspaceByteProvider, workspaceId) : null;
   const candidateProvider = handoffWorkspaceProviderForId(candidateInspection.workspaceByteProvider, workspaceId);
   const candidateTopology = (candidateInspection.workspaces || []).find((item) => normalizeId(item.workspaceId) === workspaceId) || null;
   const basisTopology = (basisInspection.workspaces || []).find((item) => normalizeId(item.workspaceId) === workspaceId) || null;
   const reasons = [];
-  if (basisProvider.state !== 'qualified') {
+  if (basisPresent && basisProvider.state !== 'qualified') {
     reasons.push('basis-workspace-unqualified');
     findings.push(finding('error', 'portable.recovery-acceptance.basis-workspace-unqualified', 'Accepted-basis Workspace bytes are unavailable or unqualified.', { workspaceId, state: String(basisProvider.state || '') }));
   }
@@ -42,6 +44,11 @@ function auditWorkspace({ workspaceId, basisInspection, candidateInspection, exp
     findings.push(finding('error', 'portable.recovery-acceptance.candidate-workspace-not-complete', 'Master Recovery acceptance requires a complete candidate Workspace representation; bounded coverage cannot prove restart suitability.', { workspaceId, coverage }));
   }
   if (reasons.length) return freeze({ workspaceId, state: 'blocked', coverage, reasons: freeze(reasons), comparisonState: 'unavailable', counts: emptyCounts(), unexplainedRemovals: freeze([]), expectedRemovals: freeze([...expectedRemovals.get(workspaceId) || []]), materialization: materializationReceipt(candidateProvider, candidateTopology) });
+  // No accepted-basis counterpart exists for an added Workspace. Qualify exact candidate materialization without fabricating a comparison; semantic approval remains a separate gate.
+  if (!basisPresent) {
+    const additions = candidateProvider.entries.length;
+    return freeze({ workspaceId, state: 'ready', coverage, reasons: [], basisCoverage: 'not-in-basis', comparisonState: 'candidate-addition', counts: freeze({ additions, removals: 0, byteChanged: 0, unexplainedRemovals: 0, totalChanges: additions }), unexplainedRemovals: freeze([]), expectedRemovals: freeze([...expectedRemovals.get(workspaceId) || []]), materialization: materializationReceipt(candidateProvider, candidateTopology) });
+  }
 
   const basis = frontierForProvider(workspaceId, basisProvider, 'accepted-basis');
   const candidate = frontierForProvider(workspaceId, candidateProvider, 'candidate-recovery');
@@ -95,7 +102,7 @@ function auditResult(status, workspaces, findings, basisInspection, candidateIns
     basisCarrierRole: String(basisInspection.packageContract?.packageRole || ''),
     candidateQualification: String(candidateInspection.status || 'invalid'),
     candidateCarrierRole: String(candidateInspection.packageContract?.packageRole || ''),
-    selectionMode: (input.workspaceIds || input.selectedWorkspaceIds || []).length ? 'explicit-workspace-set' : 'all-candidate-workspaces',
+    selectionMode: (input.workspaceIds || input.selectedWorkspaceIds || []).length ? 'explicit-workspace-set' : 'all-basis-and-candidate-workspaces',
     workspaces: freeze(workspaces),
     counts: freeze({ workspaces: workspaces.length, readyWorkspaces: workspaces.filter((item) => item.state === 'ready').length, completeWorkspaces: completeWorkspaceCount, unexplainedRemovals: unexplainedRemovalCount }),
     suitability: freeze({
@@ -108,7 +115,7 @@ function auditResult(status, workspaces, findings, basisInspection, candidateIns
       semanticAcceptanceGranted: false
     }),
     findings: freeze(findings),
-    boundary: 'Coarse Recovery acceptance audit over already-qualified Handoff Package V1 carrier bytes. The accepted basis may be a routed Handoff carrier or a qualified pointerless Workspace carrier; route authority is not required merely to establish exact basis bytes. It decodes the exact candidate Workspace representations, compares them to one explicit accepted basis, and fails on unexplained source removals or incomplete candidate coverage. It does not inspect a live checkout, prove Git cleanliness/committability, decide semantic correctness, authorize deletion, or grant Master Recovery acceptance; target landing still requires the separate exact source preflight.'
+    boundary: 'Coarse Recovery acceptance audit over already-qualified Handoff Package V1 carrier bytes. The accepted basis may be a routed Handoff carrier or a qualified pointerless Workspace carrier; route authority is not required merely to establish exact basis bytes. Without explicit Workspace selection, all predecessor and candidate Workspaces are assessed; an explicit subset is a scoped audit, not full predecessor recovery. Candidate-only complete Workspaces count as additions, not missing-basis errors. It decodes the exact candidate Workspace representations, compares them to one explicit accepted basis, and fails on unexplained source removals or incomplete candidate coverage. It does not inspect a live checkout, prove Git cleanliness/committability, decide semantic correctness, authorize deletion, or grant Master Recovery acceptance; target landing still requires the separate exact source preflight.'
   });
 }
 

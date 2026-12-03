@@ -384,7 +384,7 @@ export function projectExplicitContextReferences({contextPath,processPath,source
   const content=String(sourceBytesByPath.get(path));
   if (canonicalC14nV2SelfState(content).state !== 'verified') return {status:'blocked',reason:'context-source-integrity-unqualified',detail:'Selected context source must have verified exact C14N self integrity.'};
   const schemaId=String(recordsByPath.get(path)?.schemaId || '');
-  if (!['tiinex.entry.v1','tiinex.task.v1','tiinex.handoff.v1','tiinex.relation.v1','tiinex.decision.v1','tiinex.process.v1'].includes(schemaId))
+  if (!['tiinex.entry.v1','tiinex.entry.session.v1','tiinex.task.v1','tiinex.handoff.v1','tiinex.relation.v1','tiinex.decision.v1','tiinex.process.v1'].includes(schemaId))
     return {status:'blocked',reason:'context-source-kind-not-authoritative',detail:'Use an exact Entry, Task, Handoff, Relation, Decision or Process artifact; carrier presence alone is not an owning context.'};
   const refs=[];
   for (const match of content.matchAll(/\[([^\]\n]{1,200})\]\(([^)\s]{1,1024})\)/g)) {
