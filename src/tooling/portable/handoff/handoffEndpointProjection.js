@@ -2,8 +2,7 @@ import { parseArtifactMarkdown } from '../../../artifacts/artifact.parse.js';
 import { auditPortableRecord } from '../audit/audit.capability.js';
 import { portableRuntimeValidationAuthorityForRecord } from '../schema/qualifiedLocalRoot.runtime.js';
 import { projectQualifiedWorkspacePackageSources } from './workspacePackageSources.js';
-import { resolveLineage } from '../../../lineage/lineage.resolve.js';
-import { schemaIdForRecord } from '../../../schemas/schema.identity.js';
+import { currentRoleLineage, topicsMaterialRoot, pathWithinMaterialRoot } from './workspaceSessionRoleProjection.js';
 import { sectionField, sectionText } from './coldStartQualification.shared.js';
 import { isSchemaDefinitionRecord } from '../../../workspaces/workspace.materialRole.js';
 
@@ -51,10 +50,16 @@ export function canonicalHandoffEndpointReference(candidate = {}) {
 export function projectQualifiedHandoffEndpoints(input = {}) {
   const workspaceId = token(input.workspaceId || input.workspace || 'workspace') || 'workspace';
   const records = normalizeRecords(input);
+  const sourceAuthority = qualifyEndpointSourceAuthority(records, workspaceId);
+  return projectHandoffEndpointsForQualifiedSource(records, sourceAuthority, workspaceId);
+}
+
+// Internal Core entrypoint; only callers holding an exact qualified Workspace
+// binding (local projection or validated carrier) supply sourceAuthority.
+export function projectHandoffEndpointsForQualifiedSource(records, sourceAuthority, workspaceId) {
   const candidates = [];
   const authoringCandidates = [];
   const findings = [];
-  const sourceAuthority = qualifyEndpointSourceAuthority(records, workspaceId);
   if (sourceAuthority.state !== 'qualified') {
     findings.push(finding('error', `portable.handoff-endpoint.source-authority.${sourceAuthority.reason || 'unqualified'}`, 'Handoff endpoint projection requires exactly one qualified Workspace authority for the requested workspace id before Role/Party material becomes eligible.', { workspaceId, candidateCount: sourceAuthority.candidateCount || 0 }));
     return freeze({
@@ -136,7 +141,7 @@ export function projectQualifiedHandoffEndpoints(input = {}) {
   }
   candidates.sort((a, b) => a.kind.localeCompare(b.kind) || a.label.localeCompare(b.label) || a.target.localeCompare(b.target));
   authoringCandidates.sort((a, b) => a.kind.localeCompare(b.kind) || a.label.localeCompare(b.label) || a.target.localeCompare(b.target));
-  const currentRoleLeafPaths = projectCurrentRoleLeafPaths(records);
+  const { leaves: currentRoleLeafPaths } = currentRoleLineage(records.filter(record => pathWithinMaterialRoot(record.path || record.id || '', sourceAuthority.materialRoot)));
   const currentRoleCandidates = projectCurrentRoleCandidates(candidates, currentRoleLeafPaths);
   const currentRoleAuthoringCandidates = projectCurrentRoleCandidates(authoringCandidates, currentRoleLeafPaths);
   const authoringReferenceCandidates = [
@@ -182,33 +187,6 @@ function partyOrganizationLabel(schemaId = '', kind = '', bodyText = '') {
   return '';
 }
 
-function projectCurrentRoleLeafPaths(records = []) {
-  const roleRecords = records.filter((record) => {
-    if (isSchemaDefinitionRecord(record)) return false;
-    const path = norm(record.path || record.id || '');
-    if (!path) return false;
-    try { return schemaIdForRecord(record) === 'tiinex.party.role.v1'; }
-    catch { return false; }
-  });
-  if (!roleRecords.length) return new Set();
-  const resolved = resolveLineage(roleRecords, { depth: 'loaded-workspace' });
-  const roleNodeIds = new Set(resolved.nodes.map((node) => String(node.id || '')));
-  // resolveLineage parent edges are parent -> child. A current Role is therefore
-  // a loaded Role node that is never the `from` side of another loaded Role's
-  // parent edge. This remains a Core lineage projection, never chronology/filename inference.
-  const parentsWithRoleChildren = new Set(
-    (resolved.edges || [])
-      .filter((edge) => edge.kind === 'parent' && edge.status !== 'missing' && roleNodeIds.has(String(edge.to || '')) && roleNodeIds.has(String(edge.from || '')))
-      .map((edge) => String(edge.from || ''))
-  );
-  return new Set(
-    resolved.nodes
-      .filter((node) => !parentsWithRoleChildren.has(String(node.id || '')))
-      .map((node) => norm(node.path || node.id || ''))
-      .filter(Boolean)
-  );
-}
-
 function projectCurrentRoleCandidates(candidates = [], leaves = new Set()) {
   return candidates
     .filter((candidate) => String(candidate.kind || '') === 'role' && leaves.has(norm(candidate.artifactPath || '')))
@@ -234,18 +212,6 @@ function qualifyEndpointSourceAuthority(records = [], workspaceId = '') {
   const materialRoot = topicsMaterialRoot(selected.workspaceTargetPath);
   if (!materialRoot) return freeze({ state: 'blocked', reason: 'material-root-unqualified', workspaceId, candidateCount: 1, workspaceTargetPath: selected.workspaceTargetPath });
   return freeze({ state: 'qualified', workspaceId, workspaceTargetPath: selected.workspaceTargetPath, materialRoot, candidateCount: 1, basis: 'exact-qualified-workspace-package-source-material-surface' });
-}
-function topicsMaterialRoot(workspaceTargetPath = '') {
-  const parts = norm(workspaceTargetPath).split('/').filter(Boolean);
-  const index = parts.lastIndexOf('.topics');
-  return index >= 0 ? parts.slice(0, index + 1).join('/') : '';
-}
-function pathWithinMaterialRoot(path = '', root = '') {
-  const candidate = norm(path);
-  const materialRoot = norm(root);
-  if (!candidate || !materialRoot || (candidate !== materialRoot && !candidate.startsWith(`${materialRoot}/`))) return false;
-  const relative = candidate === materialRoot ? '' : candidate.slice(materialRoot.length + 1);
-  return !relative.split('/').filter(Boolean).includes('.topics');
 }
 function finding(severity, code, message, context = {}) { return freeze({ severity, code, message, context }); }
 

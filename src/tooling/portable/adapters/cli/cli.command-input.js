@@ -232,6 +232,24 @@ export async function commandInput(parsed, runtime = {}) {
       participants: participants.participants || (Array.isArray(participants) ? participants : [])
     }, options: {} };
   }
+  if (parsed.command === 'project-workspace-party-catalog') {
+    const request = await readOptionalJson(flags.request);
+    if (!flags.request || !Array.isArray(request.localSources) || !Array.isArray(request.carrierSources)) throw new Error('portable.cli.workspace-party-catalog.request-required');
+    const localMaterials = [];
+    const carrierMaterials = [];
+    for (const source of request.carrierSources) {
+      const packagePath = String(source.packagePath || '').trim();
+      if (!packagePath || (source.workspaceIds !== undefined && !Array.isArray(source.workspaceIds))) throw new Error('portable.cli.workspace-party-catalog.carrier-source-invalid');
+      carrierMaterials.push({ packagePath, workspaceIds: source.workspaceIds, bundle: await loadNodePortableInput([packagePath], { maxFiles: flags['max-files'], maxTextBytes: flags['max-text-bytes'] }) });
+    }
+    for (const source of request.localSources) {
+      const root = String(source.root || '').trim();
+      if (!root) throw new Error('portable.cli.workspace-party-catalog.local-source-invalid');
+      localMaterials.push({ root: path.resolve(root), workspaceId: source.workspaceId, material: await loadNodePortableInput([root], { includePathPrefixes: ['.topics'], maxFiles: flags['max-files'], maxTextBytes: flags['max-text-bytes'] }) });
+    }
+    return { input: { localMaterials, carrierMaterials, includeEndpoints: request.includeEndpoints === true }, options: {} };
+  }
+
   if (parsed.command === 'project-workspace-carrier-entry') {
     const packagePath = String(flags.package || parsed.positionals[0] || '').trim();
     if (!packagePath) throw new Error('portable.cli.workspace-entry.package-required');

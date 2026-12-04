@@ -1,6 +1,7 @@
 import { parseArtifactMarkdown } from '../../../artifacts/artifact.parse.js';
 import { isSchemaDefinitionRecord } from '../../../workspaces/workspace.materialRole.js';
 import { resolveLineage } from '../../../lineage/lineage.resolve.js';
+import { schemaIdForRecord } from '../../../schemas/schema.identity.js';
 import { projectQualifiedWorkspacePackageSources } from './workspacePackageSources.js';
 import { sectionField, sectionText } from './coldStartQualification.shared.js';
 
@@ -16,7 +17,7 @@ export const PORTABLE_WORKSPACE_SESSION_ROLE_PROJECTION_SCHEMA_ID = 'tiinex.port
  */
 export function projectWorkspaceSessionRoles(input = {}) {
   const workspaceId = String(input.workspaceId || input.workspace || '').trim();
-  const records = normalizeRecords(input);
+  const records = normalizeWorkspaceRoleRecords(input);
   const findings = [];
   if (!workspaceId) return blocked('workspace-required', findings);
 
@@ -29,12 +30,20 @@ export function projectWorkspaceSessionRoles(input = {}) {
     ], { workspaceId, candidateCount: sources.length });
   }
 
-  const materialRoot = topicsMaterialRoot(sources[0].workspaceTargetPath);
-  if (!materialRoot) return blocked('material-root-unqualified', findings, { workspaceId, workspaceTargetPath: sources[0].workspaceTargetPath });
+  return projectSessionRoleMaterialForWorkspace(records, sources[0], findings);
+}
+
+// Internal Core projection: the Workspace binding is already qualified by the
+// local source projection or the exact Package V1 archive inspection.
+export function projectSessionRoleMaterialForWorkspace(records, source, findings = []) {
+  const workspaceId = String(source.workspaceId || '');
+  const workspaceTargetPath = String(source.workspaceTargetPath || '');
+  const materialRoot = topicsMaterialRoot(workspaceTargetPath);
+  if (!materialRoot) return blocked('material-root-unqualified', findings, { workspaceId, workspaceTargetPath });
 
   const roles = [];
-  const roleRecords = [];
-  for (const record of records) {
+  const scopedRecords = records.filter(record => pathWithinMaterialRoot(record.path || record.id || '', materialRoot));
+  for (const record of scopedRecords) {
     const artifactPath = norm(record.path || record.id || '');
     if (!pathWithinMaterialRoot(artifactPath, materialRoot) || !/\.md$/i.test(artifactPath)) continue;
     if (isSchemaDefinitionRecord(record)) continue;
@@ -50,7 +59,8 @@ export function projectWorkspaceSessionRoles(input = {}) {
       id: `${workspaceId}::${artifactPath}`,
       target: `${workspaceId}::${artifactPath}`,
       workspaceCoordinate: `${workspaceId}::${artifactPath}`,
-      reference: '',
+      reference: `${workspaceId}::${artifactPath}`,
+      authoringLabel: roleLabel,
       referenceQualification: 'package-local-or-host-qualified',
       kind: 'role',
       label: roleLabel,
@@ -60,22 +70,9 @@ export function projectWorkspaceSessionRoles(input = {}) {
       qualification: 'session-role-material',
       schemaAuthority: 'identity-readable'
     }));
-    roleRecords.push(record);
   }
 
-  const lineage = resolveLineage(roleRecords, { depth: 'loaded-workspace' });
-  const nodeIds = new Set((lineage.nodes || []).map((node) => String(node.id || '')));
-  const childRoleIds = new Set(
-    (lineage.edges || [])
-      .filter((edge) => edge.kind === 'parent' && edge.status !== 'missing' && nodeIds.has(String(edge.from || '')) && nodeIds.has(String(edge.to || '')))
-      .map((edge) => String(edge.from || ''))
-  );
-  const leaves = new Set(
-    (lineage.nodes || [])
-      .filter((node) => !childRoleIds.has(String(node.id || '')))
-      .map((node) => norm(node.path || node.id || ''))
-      .filter(Boolean)
-  );
+  const { leaves, lineage } = currentRoleLineage(scopedRecords);
 
   const candidates = roles
     .filter((role) => leaves.has(role.artifactPath))
@@ -87,7 +84,7 @@ export function projectWorkspaceSessionRoles(input = {}) {
     status: 'ready',
     state: 'qualified-material',
     workspaceId,
-    workspaceTargetPath: sources[0].workspaceTargetPath,
+    workspaceTargetPath,
     materialRoot,
     candidates,
     findings,
@@ -101,7 +98,23 @@ export function projectWorkspaceSessionRoles(input = {}) {
   });
 }
 
-function normalizeRecords(input = {}) {
+// A single Role-leaf definition shared by session, participant and endpoint
+// discovery. Loaded parent edges, not labels, chronology or filenames, own
+// currentness. Keep even unreadable-label Role nodes in the lineage topology.
+export function currentRoleLineage(records = []) {
+  const roleRecords = records.filter(record => {
+    if (isSchemaDefinitionRecord(record)) return false;
+    try { return schemaIdForRecord(record) === 'tiinex.party.role.v1'; }
+    catch { return false; }
+  });
+  const lineage = resolveLineage(roleRecords, { depth: 'loaded-workspace' });
+  const nodes = new Set((lineage.nodes || []).map(node => String(node.id || '')));
+  const parents = new Set((lineage.edges || []).filter(edge => edge.kind === 'parent' && edge.status !== 'missing' && nodes.has(String(edge.from || '')) && nodes.has(String(edge.to || ''))).map(edge => String(edge.from || '')));
+  const leaves = new Set((lineage.nodes || []).filter(node => !parents.has(String(node.id || ''))).map(node => norm(node.path || node.id || '')).filter(Boolean));
+  return { leaves, lineage };
+}
+
+export function normalizeWorkspaceRoleRecords(input = {}) {
   const source = Array.isArray(input.records)
     ? input.records
     : (Array.isArray(input.files) ? input.files : [])
@@ -119,12 +132,12 @@ function normalizeRecords(input = {}) {
   });
 }
 
-function topicsMaterialRoot(workspaceTargetPath = '') {
+export function topicsMaterialRoot(workspaceTargetPath = '') {
   const parts = norm(workspaceTargetPath).split('/').filter(Boolean);
   const index = parts.lastIndexOf('.topics');
   return index >= 0 ? parts.slice(0, index + 1).join('/') : '';
 }
-function pathWithinMaterialRoot(value = '', root = '') {
+export function pathWithinMaterialRoot(value = '', root = '') {
   const candidate = norm(value);
   const materialRoot = norm(root);
   if (!candidate || !materialRoot || (candidate !== materialRoot && !candidate.startsWith(`${materialRoot}/`))) return false;

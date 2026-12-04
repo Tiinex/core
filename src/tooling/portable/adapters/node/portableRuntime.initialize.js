@@ -24,15 +24,15 @@ export async function initializePortableNodeRuntime(input = {}) {
   }
   if (sources.length) discoveryBasis = 'explicit-content-source';
 
-  if (!sources.length && input.discoverBundled !== false) {
+  if (!hasSchemaContent(sources) && input.discoverBundled !== false) {
     const bundled = await discoverBundledTiinexContentSources({ entrypoint, bootstrapRoot: input.bootstrapRoot });
     if (bundled.status === 'ready') {
       sources.push(...(bundled.sources || []));
-      discoveryBasis = 'bootstrap-manifest';
+      discoveryBasis = discoveryBasis === 'none' ? 'bootstrap-manifest' : `${discoveryBasis}+bootstrap-manifest`;
     }
   }
 
-  if (!sources.length && input.discoverInstalled !== false) {
+  if (!hasSchemaContent(sources) && input.discoverInstalled !== false) {
     try {
       const installed = await discoverInstalledTiinexContentSources({
         compositionRoot: path.resolve(String(input.compositionRoot || process.cwd())),
@@ -40,7 +40,7 @@ export async function initializePortableNodeRuntime(input = {}) {
         maxPackages: input.maxPackages
       });
       sources.push(...(installed.sources || []));
-      discoveryBasis = installed.sources?.length ? 'installed-package-graph' : 'none';
+      if (installed.sources?.length) discoveryBasis = discoveryBasis === 'none' ? 'installed-package-graph' : `${discoveryBasis}+installed-package-graph`;
       findings.push(...(installed.findings || []));
     } catch (error) {
       if (input.requireInstalledDiscovery === true) throw error;
@@ -77,6 +77,13 @@ export async function initializePortableNodeRuntime(input = {}) {
     findings: Object.freeze(findings),
     boundary: 'Runtime mechanics are initialized from selected content sources. Content presence does not create applicability, publication, Role, work, acceptance, or mutation authority.'
   });
+}
+
+// A qualified entry/process-only source is not a schema provider. Keep it,
+// but allow the already-supported bundled or declared installed graph to close
+// the missing schema composition. Conflicting same-ID bytes still fail closed.
+function hasSchemaContent(sources) {
+  return sources.some(source => (source.entries || []).some(entry => entry.surface === '.schemas'));
 }
 
 function explicitContentRoots(input = {}) {

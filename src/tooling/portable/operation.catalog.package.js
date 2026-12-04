@@ -18,6 +18,7 @@ import { projectPortableHandoffParticipants } from './handoff/handoffParticipant
 import { projectWorkspaceCarrierEntry } from './handoff/workspaceEntryProjection.js';
 import { projectPortableTransportCompletion } from './handoff/transportCompletion.js';
 import { projectWorkspaceSessionRoles } from './handoff/workspaceSessionRoleProjection.js';
+import { projectWorkspacePartyCatalog } from './handoff/workspacePartyCatalog.js';
 import { projectPortableOperatorContext } from './handoff/operatorContextProjection.js';
 import { projectPortableStagedValidation } from './editor/staged.validation.js';
 import { projectHandoffCarrierMajorFrontier } from './handoff/carrierMajorFrontier.js';
@@ -80,6 +81,13 @@ export function createPortablePackageOperationEntries({ operation, wrapPortableR
     safety: 'planning-only-read-only',
     inputSchema: 'tiinex.portable.handoff-carrier-output-collision.request.v1',
     handler: (input = {}) => wrapPortableResult('project-handoff-carrier-output-collision', projectHandoffCarrierOutputCollision(input))
+  }),
+  'project-workspace-party-catalog': operation({
+    name: 'project-workspace-party-catalog',
+    description: 'Project shared current Role and Party candidates from exact carried and local Workspace sources, with explicit source qualification and independent endpoint authority.',
+    safety: 'planning-only-read-only',
+    inputSchema: 'tiinex.portable.workspace-party-catalog.request.v1',
+    handler: (input = {}) => wrapPortableResult('project-workspace-party-catalog', projectWorkspacePartyCatalog(input))
   }),
   'project-workspace-session-roles': operation({
     name: 'project-workspace-session-roles',

@@ -93,3 +93,23 @@ integrationTest('an unfamiliar user schema becomes discoverable from qualified c
   assert.deepEqual(catalog.schemas.entries.map(x=>x.schemaId),['example.playtest.v1']);
   assert.equal(catalog.schemas.entries[0].sourcePath.includes('example.playtest.v1.schema.md'),true);
 });
+
+integrationTest('entry-only explicit material supplements rather than masks installed schema content', async t => {
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'tiinex-entry-content-composition-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const installed = path.join(scratch, 'node_modules', '@tiinex', 'native');
+  await mkdir(installed, { recursive: true });
+  await cp(path.join(nativeRoot, '.topics'), path.join(installed, '.topics'), { recursive: true });
+  await cp(path.join(nativeRoot, 'package.json'), path.join(installed, 'package.json'));
+  await writeFile(path.join(scratch, 'package.json'), JSON.stringify({name:'fixture',version:'1.0.0',dependencies:{'@tiinex/native':'0.1.0'}}));
+  const entryRoot = path.join(scratch, 'entry-only');
+  await mkdir(entryRoot);
+  await cp(path.join(nativeRoot, '.topics', '.entries'), path.join(entryRoot, '.topics', '.entries'), { recursive: true });
+  const runtime = await initializePortableNodeRuntime({runtimeRoot:ROOT,compositionRoot:scratch,contentRoots:[entryRoot],environmentContentRoots:'',discoverBundled:false});
+  assert.equal(runtime.status, 'ready', JSON.stringify(runtime.findings));
+  assert.equal(runtime.contentSources.some(source => source.source.id === '@tiinex/native'), true);
+  assert.equal(runtime.contentSources.some(source => source.source.id === 'entry-only'), true);
+  assert.equal(runtime.discoveryBasis, 'explicit-content-source+installed-package-graph');
+  const noFallback = await initializePortableNodeRuntime({runtimeRoot:ROOT,compositionRoot:scratch,contentRoots:[entryRoot],environmentContentRoots:'',discoverBundled:false,discoverInstalled:false});
+  assert.equal(noFallback.status, 'no-schema-content-source');
+});
