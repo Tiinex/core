@@ -1,0 +1,26 @@
+{
+  "schema": "tiinex.bootstrap-carrier-export.v1",
+  "status": "ready",
+  "output": "/tmp/overwrite-fix/final-test-bootstrap/bootstrap-001.handoff-package.zip",
+  "filename": "bootstrap-001.handoff-package.zip",
+  "instance": 1,
+  "bytes": 9382313,
+  "sha256": "5b60441fa7915fb2c6af3023c4c4113a1aa60bb15da0a9c353caec6fbbc874d6",
+  "manufacture": {
+    "operation": "manufacture-handoff-package",
+    "packageInspection": "valid",
+    "roundtrip": "passed",
+    "bootstrapStatus": "embedded-qualified",
+    "findingSummary": {
+      "status": "clean",
+      "counts": {
+        "error": 0,
+        "warning": 0,
+        "info": 0,
+        "total": 0
+      }
+    }
+  },
+  "transportText": "Handoff package attached.\n\nCold start: read Start directly; do not enumerate or broadly extract this package. Follow only Start's qualified bootstrap extraction instruction.\n\nStart:\n001-1-READ-BEFORE-PROCEEDING.trace.md\n",
+  "boundary": "Convenience export only. Package bytes are manufactured by the canonical Package V1 manufacture-handoff-package bootstrap carrier path."
+}

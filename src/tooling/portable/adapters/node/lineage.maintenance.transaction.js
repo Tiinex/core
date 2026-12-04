@@ -1,8 +1,8 @@
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
-import { stableFingerprintBytes, utf8Bytes } from '../../../../export/package.bytes.js';
+import { access, lstat, mkdir, open, readFile, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { sha256Hex, stableFingerprintBytes, utf8Bytes } from '../../../../export/package.bytes.js';
 
 export const LINEAGE_MAINTENANCE_TRANSACTION_SCHEMA_ID = 'tiinex.portable.lineage-maintenance-transaction.v1';
 export const LINEAGE_MAINTENANCE_RECOVERY_SCHEMA_ID = 'tiinex.portable.lineage-maintenance-recovery-receipt.v1';
@@ -10,6 +10,22 @@ export const LINEAGE_MAINTENANCE_RECOVERY_SCHEMA_ID = 'tiinex.portable.lineage-m
 const LOCK_NAME = 'lineage-maintenance.lock';
 const TRANSACTION_DIR_NAME = 'lineage-maintenance-transactions';
 const JOURNAL_NAME = 'journal.json';
+
+// Read-only gate shared by author and carrier enumeration. A journal or lock
+// must not be excluded from a purported complete Workspace snapshot while it
+// may hold the only predecessor bytes. Empty historical journal roots are OK.
+export async function inspectPendingLocalTransaction(root) {
+  const runtimeRoot = path.join(root, '.tiinex');
+  try {
+    const stat = await lstat(path.join(runtimeRoot, LOCK_NAME));
+    if (stat) return 'lock-present';
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  try {
+    if ((await readdir(path.join(runtimeRoot, TRANSACTION_DIR_NAME))).length) return 'journal-present';
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  return '';
+}
+
 
 export function createLineageMaintenanceTransactionId(planFingerprint = '') {
   const head = String(planFingerprint || 'plan').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 16) || 'plan';
@@ -93,6 +109,8 @@ export async function initializeLineageMaintenanceTransaction({ transactionId, p
           createdOutput: item.kind === 'artifact-create',
           inputFingerprint: String(input.fingerprint || ''),
           afterFingerprint: String(item.afterFingerprint || ''),
+          ...(input.sha256 ? { inputSha256: String(input.sha256) } : {}),
+          ...(item.afterSha256 ? { afterSha256: String(item.afterSha256) } : {}),
           pathChanged: Boolean(item.pathChanged),
           bytesChanged: Boolean(item.bytesChanged)
         });
@@ -143,7 +161,7 @@ export async function cleanupLineageMaintenanceTransaction(journals) {
     await rm(state.txRoot, { recursive: true, force: true }).catch(() => {});
     await syncDirectory(parent);
     try {
-      if ((await readdir(parent)).length === 0) await rm(parent, { recursive: true, force: true });
+      await rmdir(parent);
     } catch {}
   }
 }
@@ -238,7 +256,7 @@ async function recoverTransactionGroup(group, roots, options = {}) {
         if (!await exists(target)) findings.push(finding('error', 'lineage-maintenance.recovery.committed-output-missing', `Committed output is missing: ${workspaceId}::${change.toPath}`, { workspaceId, path: change.toPath }));
         else {
           const actual = await fingerprintFile(target);
-          if (actual !== change.afterFingerprint) findings.push(finding('error', 'lineage-maintenance.recovery.committed-output-drift', `Committed output changed before recovery finalization: ${workspaceId}::${change.toPath}`, { workspaceId, path: change.toPath, expected: change.afterFingerprint, actual }));
+          if (actual !== change.afterFingerprint || (change.afterSha256 && sha256Hex(await readFile(target)) !== change.afterSha256)) findings.push(finding('error', 'lineage-maintenance.recovery.committed-output-drift', `Committed output changed before recovery finalization: ${workspaceId}::${change.toPath}`, { workspaceId, path: change.toPath, expected: change.afterFingerprint, actual }));
         }
       }
     }
@@ -253,14 +271,18 @@ async function recoverTransactionGroup(group, roots, options = {}) {
     const txRoot = path.join(root, '.tiinex', TRANSACTION_DIR_NAME, group.transactionId);
     const inputs = new Map();
     const outputs = new Map();
+    const inputHashes = new Map();
+    const outputHashes = new Map();
     const backups = new Map();
     for (const change of journal.changes || []) {
       if (!change.createdOutput) inputs.set(change.fromPath, change.inputFingerprint);
       outputs.set(change.toPath, change.afterFingerprint);
+      if (change.inputSha256) inputHashes.set(change.fromPath, change.inputSha256);
+      if (change.afterSha256) outputHashes.set(change.toPath, change.afterSha256);
       const backup = safeJoin(txRoot, path.posix.join('backup', change.fromPath));
       const backupExists = change.createdOutput ? false : await exists(backup);
       const backupFingerprint = backupExists ? await fingerprintFile(backup) : '';
-      if (!change.createdOutput && backupExists && backupFingerprint !== change.inputFingerprint) findings.push(finding('error', 'lineage-maintenance.recovery.backup-drift', `Recovery backup bytes do not match the projected input: ${workspaceId}::${change.fromPath}`, { workspaceId, path: change.fromPath, expected: change.inputFingerprint, actual: backupFingerprint }));
+      if (!change.createdOutput && backupExists && (backupFingerprint !== change.inputFingerprint || (change.inputSha256 && sha256Hex(await readFile(backup)) !== change.inputSha256))) findings.push(finding('error', 'lineage-maintenance.recovery.backup-drift', `Recovery backup bytes do not match the projected input: ${workspaceId}::${change.fromPath}`, { workspaceId, path: change.fromPath, expected: change.inputFingerprint, actual: backupFingerprint }));
       if (!change.createdOutput) backups.set(change.fromPath, { path: backup, exists: backupExists, fingerprint: backupFingerprint });
     }
     const pathState = new Map();
@@ -268,12 +290,13 @@ async function recoverTransactionGroup(group, roots, options = {}) {
       const absolute = safeJoin(root, relative);
       const present = await exists(absolute);
       const fingerprint = present ? await fingerprintFile(absolute) : '';
+      const actualSha = present && (inputHashes.has(relative) || outputHashes.has(relative)) ? sha256Hex(await readFile(absolute)) : '';
       const expectedInput = inputs.get(relative) || '';
       const expectedOutput = outputs.get(relative) || '';
       const backup = backups.get(relative);
       let owner = 'absent';
-      if (present && expectedOutput && fingerprint === expectedOutput) owner = 'projected-output';
-      else if (present && expectedInput && !backup?.exists && fingerprint === expectedInput) owner = 'untouched-input';
+      if (present && expectedOutput && fingerprint === expectedOutput && (!outputHashes.has(relative) || actualSha === outputHashes.get(relative))) owner = 'projected-output';
+      else if (present && expectedInput && !backup?.exists && fingerprint === expectedInput && (!inputHashes.has(relative) || actualSha === inputHashes.get(relative))) owner = 'untouched-input';
       else if (present) {
         owner = 'conflict';
         findings.push(finding('error', 'lineage-maintenance.recovery.path-conflict', `Recovery path contains bytes that are neither the owned projected output nor an untouched projected input: ${workspaceId}::${relative}`, { workspaceId, path: relative, expectedInput, expectedOutput, actual: fingerprint }));
@@ -285,7 +308,7 @@ async function recoverTransactionGroup(group, roots, options = {}) {
       const current = pathState.get(relative);
       if (!backup?.exists && current?.owner !== 'untouched-input') findings.push(finding('error', 'lineage-maintenance.recovery.original-unavailable', `Original input is neither preserved in backup nor present untouched at its source path: ${workspaceId}::${relative}`, { workspaceId, path: relative, expected: expectedInput }));
     }
-    workspaceActions.push({ workspaceId, root, inputs, outputs, backups, pathState });
+    workspaceActions.push({ workspaceId, root, inputs, outputs, inputHashes, outputHashes, backups, pathState });
   }
   if (findings.some((item) => item.severity === 'error')) return recoveryBlocked(group.transactionId, findings);
 
@@ -298,7 +321,7 @@ async function recoverTransactionGroup(group, roots, options = {}) {
       const source = safeJoin(action.root, relative);
       if (await exists(source)) {
         const current = await fingerprintFile(source);
-        if (current !== action.inputs.get(relative)) throw new Error(`lineage-maintenance.recovery.unexpected-source-after-preflight:${action.workspaceId}::${relative}`);
+        if (current !== action.inputs.get(relative) || (action.inputHashes.has(relative) && sha256Hex(await readFile(source)) !== action.inputHashes.get(relative))) throw new Error(`lineage-maintenance.recovery.unexpected-source-after-preflight:${action.workspaceId}::${relative}`);
         await rm(source, { force: true });
       }
       await mkdir(path.dirname(source), { recursive: true });
@@ -313,7 +336,7 @@ async function recoverTransactionGroup(group, roots, options = {}) {
         continue;
       }
       const actual = await fingerprintFile(source);
-      if (actual !== expected) findings.push(finding('error', 'lineage-maintenance.recovery.restore-byte-mismatch', `Recovered source bytes do not match the projected input: ${action.workspaceId}::${relative}`, { workspaceId: action.workspaceId, path: relative, expected, actual }));
+      if (actual !== expected || (action.inputHashes.has(relative) && sha256Hex(await readFile(source)) !== action.inputHashes.get(relative))) findings.push(finding('error', 'lineage-maintenance.recovery.restore-byte-mismatch', `Recovered source bytes do not match the projected input: ${action.workspaceId}::${relative}`, { workspaceId: action.workspaceId, path: relative, expected, actual }));
     }
   }
   if (findings.some((item) => item.severity === 'error')) return recoveryBlocked(group.transactionId, findings);
@@ -327,6 +350,7 @@ async function cleanupRecoveredTransaction(transactionId, participants, roots, o
     const txRoot = path.join(root, '.tiinex', TRANSACTION_DIR_NAME, transactionId);
     await rm(txRoot, { recursive: true, force: true }).catch(() => {});
     await syncDirectory(path.dirname(txRoot));
+    await rmdir(path.dirname(txRoot)).catch(() => {}); // only an empty journal directory
     if (options.keepLock) continue;
     const lockPath = path.join(root, '.tiinex', LOCK_NAME);
     const lock = await readJson(lockPath).catch(() => null);
@@ -404,7 +428,7 @@ export async function writeFileDurable(target, value) {
 async function readJson(target) { return JSON.parse(await readFile(target, 'utf8')); }
 async function fingerprintFile(target) { return stableFingerprintBytes(await readFile(target)); }
 async function exists(target) { try { await access(target); return true; } catch { return false; } }
-async function syncDirectory(directory) { let handle; try { handle = await open(directory, 'r'); await handle.sync(); } catch {} finally { await handle?.close().catch(() => {}); } }
+export async function syncDirectory(directory) { let handle; try { handle = await open(directory, 'r'); await handle.sync(); } catch {} finally { await handle?.close().catch(() => {}); } }
 function normalizeRoots(value) { const out = new Map(); if (value instanceof Map) return new Map([...value].map(([k,v]) => [String(k), path.resolve(String(v))])); for (const [k,v] of Object.entries(value || {})) if (v) out.set(String(k), path.resolve(String(v))); return out; }
 function safeJoin(root, relative) { const absolute = path.resolve(root, String(relative || '')); const prefix = path.resolve(root) + path.sep; if (absolute !== path.resolve(root) && !absolute.startsWith(prefix)) throw new Error(`lineage-maintenance.path-outside-workspace:${relative}`); return absolute; }
 function finding(severity, code, message, params = {}) { return Object.freeze({ severity, code, message, params: Object.freeze(params) }); }

@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArtifactMarkdown } from '../../../../artifacts/artifact.parse.js';
 import { buildArtifactCreationContract } from '../../../../schemas/creation.contracts.js';
@@ -19,13 +19,21 @@ import { validatePreparedReturnBodyAuthority } from './cli.prepare-return.js';
 import { qualifyLocalCreationReferences } from './cli.local-creation-references.js';
 import { qualifyReductionSourceContext } from '../../reduction/reduction.sourceContext.js';
 import { projectPortableAuthoringParent } from '../../editor/authoring.parent.js';
+import { readAuthorSnapshot, assertAuthorSnapshot, commitQualifiedAuthor } from '../node/author.transaction.js';
+import { inspectPendingLocalTransaction } from '../node/lineage.maintenance.transaction.js';
 
 const STATE_RELATIVE_PATH = '.tiinex/continuation.json';
+async function assertAuthorUnlocked(workspaceRoot) {
+  const pending = await inspectPendingLocalTransaction(workspaceRoot);
+  if (pending) throw Error(`portable.cli.author.commit.lock-blocked:${pending}: active or unrecovered local transaction; inspect the lock/journal and recover before authoring`);
+}
 
 export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
   const flags = parsed.flags || {};
   const workspaceRoot = path.resolve(String(flags.workspace || parsed.positionals?.[0] || '.'));
-  const state = await readContinuationState(workspaceRoot);
+  await assertAuthorUnlocked(workspaceRoot);
+  const stateSnapshot = await readAuthorSnapshot(workspaceRoot, STATE_RELATIVE_PATH);
+  const state = readContinuationState(stateSnapshot);
   const schemaId = String(flags.schema || '').trim();
   const requestedArtifactRelativePath = normalizeWorkspaceRelativePath(flags.path || parsed.positionals?.[1] || '');
   const targetDirectory = normalizeWorkspaceRelativePath(flags.directory || flags.dir || '');
@@ -63,7 +71,11 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
   const parentPath = parentReference ? (parentSource ? path.resolve(parentSource) : safeWorkspaceTarget(workspaceRoot, parentReference)) : '';
   const artifactRelativePath = requestedArtifactRelativePath || await allocateArtifactRelativePath({ workspaceRoot, targetDirectory, parentRelativePath: parentReference, schemaId, title });
   const artifactPath = safeWorkspaceTarget(workspaceRoot, artifactRelativePath);
-  let parentRecord = parentPath ? await parentRecordFromArtifact(parentPath, parentReference, { workspaceRoot, childRelativePath: artifactRelativePath, runtime, publishedReference: parentPublishedReference }) : {};
+  if (artifactRelativePath.toLowerCase().startsWith('.tiinex/') || (parentPath && (artifactPath === parentPath || (process.platform === 'win32' && artifactPath.toLowerCase() === parentPath.toLowerCase())))) throw Error('portable.cli.author.path.conflict');
+  const predecessor = await readAuthorSnapshot(workspaceRoot, artifactRelativePath);
+  if (predecessor.bytes !== null && !flags.overwrite) throw Error(`portable.cli.author.path.exists:${artifactRelativePath}`);
+  const parentBytes = parentPath ? await readFile(parentPath) : null;
+  let parentRecord = parentPath ? await parentRecordFromArtifact(parentPath, parentReference, { workspaceRoot, childRelativePath: artifactRelativePath, runtime, publishedReference: parentPublishedReference, markdown: parentBytes.toString('utf8') }) : {};
   // An exact historical Parent schema may be equivalent to the registered
   // contract while retaining a different immutable commit locator. Accept
   // only an already-qualified historical repository-read proof; never promote
@@ -130,15 +142,27 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
   const selfIntegrity = canonicalC14nV2SelfState(markdown);
   if (selfIntegrity.state !== 'verified') throw new Error(`portable.cli.author.integrity.${selfIntegrity.reason || selfIntegrity.state}`);
 
-  await mkdir(path.dirname(artifactPath), { recursive: true });
-  let wrote = false;
+  // The audit input retains the same single-file name and rendered bytes as
+  // the old disk-loaded candidate, without claiming a live-file locator.
+  // Do not turn a text-limit failure into an empty successful audit.
+  const maxTextBytes = Number.parseInt(flags['max-text-bytes'], 10);
+  const size = Buffer.byteLength(markdown, 'utf8');
+  if (size > (maxTextBytes > 0 ? maxTextBytes : 4 * 1024 * 1024)) throw Error('portable.cli.author.candidate.text-limit');
+  if (!/\.(?:md|markdown)$/i.test(artifactRelativePath)) throw Error('portable.cli.author.candidate.markdown-path-required');
+  const auditMaterial = Object.freeze({ files: Object.freeze([{ path: path.basename(artifactPath), content: markdown, size, sourceMode: 'portable-node-local' }]), findings: Object.freeze([]), sourceMode: 'portable-node-local' });
+  const verifyPredecessor = async () => {
+    await assertAuthorUnlocked(workspaceRoot);
+    await assertAuthorSnapshot(workspaceRoot, predecessor);
+    await assertAuthorSnapshot(workspaceRoot, stateSnapshot);
+  };
+  const verifySourceInputs = async () => {
+    if (parentBytes && !(await readFile(parentPath)).equals(parentBytes)) throw Error('portable.cli.author.parent.input-drift');
+    const currentReferences = await qualifyLocalCreationReferences({ contract, markdown, workspaceRoot, artifactRelativePath });
+    if (currentReferences.state !== 'qualified') throw Error('portable.cli.author.local-reference.input-drift');
+  };
+  const predecessorReceipt = Object.freeze({ present: predecessor.bytes !== null, disposition: predecessor.bytes === null ? 'absent' : 'preserved' });
+  let audit, stage;
   try {
-    await writeFile(artifactPath, markdown, { encoding: 'utf8', flag: flags.overwrite ? 'w' : 'wx' });
-    wrote = true;
-    const auditMaterial = await loadNodePortableInput(
-      [artifactPath],
-      { maxFiles: flags['max-files'], maxTextBytes: flags['max-text-bytes'] }
-    );
     const candidateAudit = await runPortableOperation('audit', auditMaterial, {});
     // The historical-proof projection has already audited this exact Parent
     // against its independently qualified byte-equivalent schema. A second
@@ -146,71 +170,77 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     const parentAudit = parentPath && !historicalParentQualification
       ? await runHistoricalParentAudit(parentPath, parentRecord, flags)
       : null;
-    const audit = mergeAuthorAuditResults(candidateAudit, parentAudit);
+    audit = mergeAuthorAuditResults(candidateAudit, parentAudit);
     const stageMaterial = await loadNodePortableInput(
       normalizeRuntimePaths(runtime.defaultSchemaMaterialPaths),
       { maxFiles: flags['max-files'], maxTextBytes: flags['max-text-bytes'] }
     );
-    const stage = await runPortableOperation('stage-draft', {
+    stage = await runPortableOperation('stage-draft', {
       ...stageMaterial,
       schemaReferenceAuthorities: creationSchemaReferenceValidationContext(contract, parentRecord),
       draft: { path: artifactRelativePath, markdown, schemaId, sourceMode: 'local-common-author', source: null }
     }, {});
-    const blocking = Number(audit?.findingSummary?.counts?.error || 0) + Number(stage?.findingSummary?.counts?.error || 0);
-    if (blocking) {
-      const actionableFindings = projectAuthorActionableFindings(audit, stage);
-      await rm(artifactPath, { force: true });
-      wrote = false;
-      return Object.freeze({
-        schema: 'tiinex.portable.common-author.result.v1',
-        operation: 'author',
-        status: 'blocked',
-        artifact: Object.freeze({ path: artifactRelativePath, schemaId, written: false, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord) }),
-        audit,
-        stage,
-        findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
-        actionableFindings,
-        nextAction: actionableFindings[0]?.nextAction || 'Resolve the reported schema/continuity finding, then rerun the same author command. No invalid durable artifact was retained.',
-        boundary: 'Common-path authoring composes the shared renderer, c14n-v2 sealing, runtime audit, and staging qualification. It may write only the requested local Workspace artifact and runtime-only .tiinex continuation state; it performs no remote mutation.'
-      });
+  } catch (error) {
+    // Preserve the explicit exceptional diagnostic behavior only for a NEW
+    // target, never for a preflight or a pre-existing artifact. No state update.
+    if (flags['keep-invalid'] && !preflightOnly && predecessor.bytes === null) {
+      await verifyPredecessor();
+      await mkdir(path.dirname(artifactPath), { recursive: true });
+      await writeFile(artifactPath, markdown, { encoding: 'utf8', flag: 'wx' });
     }
-    if (preflightOnly) {
-      await rm(artifactPath, { force: true });
-      wrote = false;
-      return Object.freeze({
-        schema: 'tiinex.portable.common-author.result.v1',
-        operation: 'author',
-        status: 'qualified-preflight',
-        artifact: Object.freeze({ path: artifactRelativePath, schemaId, written: false, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, preflight: true }),
-        qualification: Object.freeze({ audit: audit.status, stage: stage.status, exportReady: Boolean(stage?.stagedArtifact?.qualification?.exportReady) }),
-        findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
-        nextAction: 'Run the same author command without --preflight to retain the qualified artifact; no candidate artifact or continuation-state mutation was retained by this preflight.',
-        boundary: 'Pre-author qualification uses the exact normal renderer, c14n-v2 sealing, audit, and staging path, then removes the candidate and leaves continuation state unchanged. It performs no remote mutation.'
-      });
-    }
-    const updatedState = await updateContinuationState(workspaceRoot, state, {
-      lastAuthoredPath: artifactRelativePath,
-      lastAuthoredSchemaId: schemaId,
-      ...(schemaId === 'tiinex.handoff.v1' ? { returnHandoffPath: artifactRelativePath } : {})
-    });
+    throw error;
+  }
+  await verifyPredecessor();
+  await verifySourceInputs();
+  const blocking = Number(audit?.findingSummary?.counts?.error || 0) + Number(stage?.findingSummary?.counts?.error || 0);
+  if (blocking) {
+    const actionableFindings = projectAuthorActionableFindings(audit, stage);
     return Object.freeze({
       schema: 'tiinex.portable.common-author.result.v1',
       operation: 'author',
-      status: 'qualified',
-      artifact: Object.freeze({ path: artifactRelativePath, absolutePath: artifactPath, schemaId, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, written: true }),
-      qualification: Object.freeze({ audit: audit.status, stage: stage.status, exportReady: Boolean(stage?.stagedArtifact?.qualification?.exportReady) }),
+      status: 'blocked',
+      artifact: Object.freeze({ path: artifactRelativePath, schemaId, written: false, predecessor: predecessorReceipt, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord) }),
+      audit,
+      stage,
       findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
-      nextAction: schemaId === 'tiinex.handoff.v1'
-        ? `Run handoff ${workspaceRoot} to manufacture the canonical full-source return; the Handoff path and received parent carrier are already carried forward.`
-        : `Author the next result artifact with --parent ${artifactRelativePath}; Tooling will preserve and reseal exact local continuity.`,
-      continuationState: Object.freeze({ path: path.join(workspaceRoot, STATE_RELATIVE_PATH), returnHandoffPath: updatedState.returnHandoffPath || '' }),
+      actionableFindings,
+      nextAction: actionableFindings[0]?.nextAction || 'Resolve the reported schema/continuity finding, then rerun the same author command. No invalid durable artifact was retained.',
       boundary: 'Common-path authoring composes the shared renderer, c14n-v2 sealing, runtime audit, and staging qualification. It may write only the requested local Workspace artifact and runtime-only .tiinex continuation state; it performs no remote mutation.'
     });
-  } catch (error) {
-    if (wrote && !flags['keep-invalid']) await rm(artifactPath, { force: true });
-    throw error;
   }
+  if (preflightOnly) {
+    return Object.freeze({
+      schema: 'tiinex.portable.common-author.result.v1',
+      operation: 'author',
+      status: 'qualified-preflight',
+      artifact: Object.freeze({ path: artifactRelativePath, schemaId, written: false, predecessor: predecessorReceipt, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, preflight: true }),
+      qualification: Object.freeze({ audit: audit.status, stage: stage.status, exportReady: Boolean(stage?.stagedArtifact?.qualification?.exportReady) }),
+      findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
+      nextAction: 'Run the same author command without --preflight to retain the qualified artifact; no candidate was published; the predecessor and continuation state were preserved.',
+      boundary: 'Pre-author qualification uses the exact normal renderer, c14n-v2 sealing, audit, and staging path, without publishing a candidate, and leaves predecessor and continuation state unchanged. It performs no remote mutation.'
+    });
+  }
+  const updatedState = nextContinuationState(state, {
+    lastAuthoredPath: artifactRelativePath,
+    lastAuthoredSchemaId: schemaId,
+    ...(schemaId === 'tiinex.handoff.v1' ? { returnHandoffPath: artifactRelativePath } : {})
+  });
+  await commitQualifiedAuthor({ workspaceRoot, artifact: predecessor, state: stateSnapshot, markdown, stateMarkdown: `${JSON.stringify(updatedState, null, 2)}\n`, validateInputs: verifySourceInputs });
+  return Object.freeze({
+    schema: 'tiinex.portable.common-author.result.v1',
+    operation: 'author',
+    status: 'qualified',
+    artifact: Object.freeze({ path: artifactRelativePath, absolutePath: artifactPath, schemaId, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, written: true, predecessor: Object.freeze({ present: predecessor.bytes !== null, disposition: predecessor.bytes === null ? 'created' : predecessor.bytes.equals(Buffer.from(markdown, 'utf8')) ? 'unchanged' : 'replaced' }) }),
+    qualification: Object.freeze({ audit: audit.status, stage: stage.status, exportReady: Boolean(stage?.stagedArtifact?.qualification?.exportReady) }),
+    findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
+    nextAction: schemaId === 'tiinex.handoff.v1'
+      ? `Run handoff ${workspaceRoot} to manufacture the canonical full-source return; the Handoff path and received parent carrier are already carried forward.`
+      : `Author the next result artifact with --parent ${artifactRelativePath}; Tooling will preserve and reseal exact local continuity.`,
+    continuationState: Object.freeze({ path: path.join(workspaceRoot, STATE_RELATIVE_PATH), returnHandoffPath: updatedState.returnHandoffPath || '' }),
+    boundary: 'Common-path authoring composes the shared renderer, c14n-v2 sealing, runtime audit, and staging qualification. It may write only the requested local Workspace artifact and runtime-only .tiinex continuation state; it performs no remote mutation.'
+  });
 }
+
 
 async function runHistoricalParentAudit(parentPath, parentRecord = {}, flags = {}) {
   const material = await loadNodePortableInput(
@@ -306,7 +336,7 @@ function mergeAuthorAuditResults(candidateAudit = {}, parentAudit = null) {
 }
 
 async function parentRecordFromArtifact(parentPath, parentRelativePath, context = {}) {
-  const markdown = await readFile(parentPath, 'utf8');
+  const markdown = context.markdown ?? await readFile(parentPath, 'utf8');
   const parsed = parseArtifactMarkdown(markdown);
   const current = parsed.envelope?.current || {};
   const schemaId = String(current.schema?.id || '').trim();
@@ -592,17 +622,14 @@ function safeWorkspaceTarget(root, relative) {
   return target;
 }
 
-async function readContinuationState(workspaceRoot) {
-  try { return JSON.parse(await readFile(path.join(workspaceRoot, STATE_RELATIVE_PATH), 'utf8')); }
+function readContinuationState(snapshot) {
+  if (snapshot.bytes === null) return {};
+  try { return JSON.parse(snapshot.bytes.toString('utf8')); }
   catch { return {}; }
 }
 
-async function updateContinuationState(workspaceRoot, previous = {}, patch = {}) {
-  const statePath = path.join(workspaceRoot, STATE_RELATIVE_PATH);
-  const next = Object.freeze({ ...previous, ...patch, schema: 'tiinex.portable.ground-continuation-state.v1', version: 1 });
-  await mkdir(path.dirname(statePath), { recursive: true });
-  await writeFile(statePath, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
-  return next;
+function nextContinuationState(previous = {}, patch = {}) {
+  return Object.freeze({ ...previous, ...patch, schema: 'tiinex.portable.ground-continuation-state.v1', version: 1 });
 }
 
 function normalizeRuntimePaths(value) {

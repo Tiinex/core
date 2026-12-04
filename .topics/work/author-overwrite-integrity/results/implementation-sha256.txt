@@ -1,0 +1,7 @@
+d27407c7146885860f370a34cc62488ee4556fd31f1a4bbc73f01e6314bb299c  src/tooling/portable/adapters/cli/cli.common-author.js
+6730b93b4fdd88e31191aa46d605478443ddf4c3c0c870f82eed868130f8e5e5  src/tooling/portable/adapters/cli/cli.help.js
+af104cba87b1984d3958cada04d9667a7329a8092a37ad3b02c757459a7cd781  src/tooling/portable/adapters/node/author.transaction.js
+2cec70f4773c5b637133163be90a72f94cb5ff5115b416a00f0cf227dd699e76  src/tooling/portable/adapters/node/lineage.maintenance.transaction.js
+1ea14897232804175996edf44dd43bc13bc337a747a159472e5b79095889867f  src/tooling/portable/adapters/node/handoff.manufacture.enumeration.js
+4acb489b2926f77f0ecd746f2868f83c785089b03d81066cddce12838264a810  test/common-author-overwrite-integrity.test.mjs
+7a235003cc0876417ff8f2a898f1a855b7a191fee6378ae390ca6469fd930aa9  test/common-author-transaction.test.mjs

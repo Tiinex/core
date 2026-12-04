@@ -3,6 +3,7 @@ import path from 'node:path';
 import { sha256Hex } from '../../../../export/package.bytes.js';
 import { safeWorkspaceToken, serializableMetadata } from './handoff.manufacture.multiRoot.js';
 import { selectNodeWorkspaceSourcePaths } from './workspace.sourceSelection.js';
+import { inspectPendingLocalTransaction } from './lineage.maintenance.transaction.js';
 import {
   DEFAULT_PORTABLE_SOURCE_EXCLUDED_DIRECTORIES,
   DEFAULT_PORTABLE_SOURCE_EXCLUDED_RELATIVE_PATHS,
@@ -18,6 +19,8 @@ const DEFAULT_MAX_FILES = 10000;
 export async function enumerateNodeWorkspace(rootInput = '.', options = {}) {
   const root = path.resolve(String(rootInput || '.'));
   const maxFiles = positiveInteger(options.maxFiles, DEFAULT_MAX_FILES);
+  const pendingAtStart = await inspectPendingLocalTransaction(root);
+  if (pendingAtStart) return blockedTransactionEnumeration(pendingAtStart);
   const sourceEligibility = portableSourceEligibilityPolicy({
     excludeDirectories: options.excludeDirectories == null ? DEFAULT_HANDOFF_MANUFACTURE_EXCLUDED_DIRECTORIES : options.excludeDirectories,
     excludeRelativePaths: options.excludeRelativePaths == null ? DEFAULT_HANDOFF_MANUFACTURE_EXCLUDED_RELATIVE_PATHS : options.excludeRelativePaths
@@ -76,6 +79,8 @@ export async function enumerateNodeWorkspace(rootInput = '.', options = {}) {
     entries.push(Object.freeze({ path: relative, data, bytes, sha256, mediaType: mediaTypeForPath(relative) }));
     includedEntries.push(Object.freeze({ path: relative, bytes, sha256, referenceTarget: '' }));
   }
+  const pendingAtEnd = await inspectPendingLocalTransaction(root);
+  if (pendingAtEnd) return blockedTransactionEnumeration(pendingAtEnd);
   const workspaceId = safeWorkspaceToken(options.workspaceId || path.basename(root) || 'workspace');
   const workspaceTitle = String(options.workspaceTitle || '').trim();
   const evidencePayload = Object.freeze({
@@ -121,6 +126,11 @@ export async function enumerateNodeWorkspace(rootInput = '.', options = {}) {
       includedEntries: Object.freeze(includedEntries)
     })
   });
+}
+
+function blockedTransactionEnumeration(reason) {
+  return Object.freeze({ schema: PORTABLE_NODE_WORKSPACE_ENUMERATION_SCHEMA_ID, status: 'pending-local-transaction', materialization: null,
+    evidence: Object.freeze({ state: 'blocked', proof: 'deterministic-node-enumeration-v3', reason, nextAction: 'Inspect and recover the local transaction before manufacturing or comparing a complete Workspace snapshot.' }) });
 }
 
 async function enumerateFilesystemFallback(root, sourceEligibility, maxFiles) {

@@ -1,0 +1,130 @@
+TAP version 13
+# Subtest: existing target preflight preserves exact workspace bytes
+ok 1 - existing target preflight preserves exact workspace bytes
+  ---
+  duration_ms: 5959.570485
+  type: 'test'
+  ...
+# Subtest: existing target validate-only preserves exact workspace bytes
+ok 2 - existing target validate-only preserves exact workspace bytes
+  ---
+  duration_ms: 5505.211718
+  type: 'test'
+  ...
+# Subtest: blocked overwrite preserves predecessor and state
+ok 3 - blocked overwrite preserves predecessor and state
+  ---
+  duration_ms: 3987.310774
+  type: 'test'
+  ...
+# Subtest: blocked overwrite preflight preserves predecessor and state
+ok 4 - blocked overwrite preflight preserves predecessor and state
+  ---
+  duration_ms: 4130.91601
+  type: 'test'
+  ...
+# Subtest: qualified overwrite retains only candidate and matching state; collision fails closed
+ok 5 - qualified overwrite retains only candidate and matching state; collision fails closed
+  ---
+  duration_ms: 4766.968347
+  type: 'test'
+  ...
+# Subtest: new path preflight and rejection leave no files; keep-invalid cannot destroy existing target
+ok 6 - new path preflight and rejection leave no files; keep-invalid cannot destroy existing target
+  ---
+  duration_ms: 5637.101295
+  type: 'test'
+  ...
+# Subtest: new path preflight creates neither candidate directories nor continuation state
+ok 7 - new path preflight creates neither candidate directories nor continuation state
+  ---
+  duration_ms: 1113.005125
+  type: 'test'
+  ...
+# Subtest: incoming Parent digest is preserved in preflight; actual overwrite does not silently reseal descendants
+ok 8 - incoming Parent digest is preserved in preflight; actual overwrite does not silently reseal descendants
+  ---
+  duration_ms: 5728.640608
+  type: 'test'
+  ...
+# Subtest: Decision overwrite preflight preserves governing bytes
+ok 9 - Decision overwrite preflight preserves governing bytes
+  ---
+  duration_ms: 4877.543013
+  type: 'test'
+  ...
+# Subtest: author commit failure at prepared preserves predecessor and state
+ok 10 - author commit failure at prepared preserves predecessor and state
+  ---
+  duration_ms: 101.882051
+  type: 'test'
+  ...
+# Subtest: author commit failure at sources-staged preserves predecessor and state
+ok 11 - author commit failure at sources-staged preserves predecessor and state
+  ---
+  duration_ms: 216.641409
+  type: 'test'
+  ...
+# Subtest: author commit failure at artifact-published preserves predecessor and state
+ok 12 - author commit failure at artifact-published preserves predecessor and state
+  ---
+  duration_ms: 61.269031
+  type: 'test'
+  ...
+# Subtest: author commit failure at state-published preserves predecessor and state
+ok 13 - author commit failure at state-published preserves predecessor and state
+  ---
+  duration_ms: 41.451404
+  type: 'test'
+  ...
+# Subtest: author commit failure at outputs-written preserves predecessor and state
+ok 14 - author commit failure at outputs-written preserves predecessor and state
+  ---
+  duration_ms: 86.355753
+  type: 'test'
+  ...
+# Subtest: ordinary transaction checks drift after staging, before mutation
+ok 15 - ordinary transaction checks drift after staging, before mutation
+  ---
+  duration_ms: 85.502205
+  type: 'test'
+  ...
+# Subtest: parallel cooperating author cannot take held commit lock
+ok 16 - parallel cooperating author cannot take held commit lock
+  ---
+  duration_ms: 85.170382
+  type: 'test'
+  ...
+# Subtest: hard process interruption at sources-staged is recoverable
+ok 17 - hard process interruption at sources-staged is recoverable
+  ---
+  duration_ms: 369.742118
+  type: 'test'
+  ...
+# Subtest: hard process interruption at artifact-published is recoverable
+ok 18 - hard process interruption at artifact-published is recoverable
+  ---
+  duration_ms: 291.112602
+  type: 'test'
+  ...
+# Subtest: hard process interruption at state-published is recoverable
+ok 19 - hard process interruption at state-published is recoverable
+  ---
+  duration_ms: 300.04693
+  type: 'test'
+  ...
+# Subtest: later external bytes during commit require recovery instead of deletion
+ok 20 - later external bytes during commit require recovery instead of deletion
+  ---
+  duration_ms: 73.133321
+  type: 'test'
+  ...
+1..20
+# tests 20
+# suites 0
+# pass 20
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 44680.698908
