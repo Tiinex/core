@@ -53,7 +53,20 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     : null;
   const title = String(flags.title || firstHeading(bodyMarkdown) || state?.roleLabel || schemaId).trim();
 
-  const parentReference = resolveParentReference(flags, state);
+  // An exact overwrite target is a revision of existing material, not a new
+  // continuation from the session's last authored artifact. Bind its preimage
+  // before choosing a Parent so an omitted selector cannot detach/reparent it.
+  const exactPredecessor = requestedArtifactRelativePath
+    ? await readAuthorSnapshot(workspaceRoot, requestedArtifactRelativePath)
+    : null;
+  if (exactPredecessor?.bytes != null && !flags.overwrite) throw Error(`portable.cli.author.path.exists:${requestedArtifactRelativePath}`);
+  const implicitOverwriteParent = exactPredecessor?.bytes != null && flags.overwrite
+    && !Object.prototype.hasOwnProperty.call(flags, 'parent') && !flags['no-parent']
+    ? recoverImplicitOverwriteParent(exactPredecessor)
+    : null;
+  const parentReference = implicitOverwriteParent
+    ? implicitOverwriteParent.reference
+    : resolveParentReference(flags, state);
   if (preparedReturn?.applies) {
     const expectedDirectory = preparedReturn.authority.authoredDirectory;
     const observedDirectory = requestedArtifactRelativePath ? path.posix.dirname(requestedArtifactRelativePath) : targetDirectory;
@@ -72,9 +85,13 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
   const artifactRelativePath = requestedArtifactRelativePath || await allocateArtifactRelativePath({ workspaceRoot, targetDirectory, parentRelativePath: parentReference, schemaId, title });
   const artifactPath = safeWorkspaceTarget(workspaceRoot, artifactRelativePath);
   if (artifactRelativePath.toLowerCase().startsWith('.tiinex/') || (parentPath && (artifactPath === parentPath || (process.platform === 'win32' && artifactPath.toLowerCase() === parentPath.toLowerCase())))) throw Error('portable.cli.author.path.conflict');
-  const predecessor = await readAuthorSnapshot(workspaceRoot, artifactRelativePath);
-  if (predecessor.bytes !== null && !flags.overwrite) throw Error(`portable.cli.author.path.exists:${artifactRelativePath}`);
-  const parentBytes = parentPath ? await readFile(parentPath) : null;
+  const predecessor = exactPredecessor || await readAuthorSnapshot(workspaceRoot, artifactRelativePath);
+  if (predecessor.bytes !== null && (!flags.overwrite || !exactPredecessor)) throw Error(`portable.cli.author.path.exists:${artifactRelativePath}`);
+  const implicitParentSnapshot = implicitOverwriteParent?.reference && !parentSource
+    ? await readAuthorSnapshot(workspaceRoot, implicitOverwriteParent.reference)
+    : null;
+  if (implicitParentSnapshot && implicitParentSnapshot.bytes === null) throw Error(`portable.cli.author.overwrite.parent.source-unavailable:${implicitOverwriteParent.reference}`);
+  const parentBytes = implicitParentSnapshot ? implicitParentSnapshot.bytes : parentPath ? await readFile(parentPath) : null;
   let parentRecord = parentPath ? await parentRecordFromArtifact(parentPath, parentReference, { workspaceRoot, childRelativePath: artifactRelativePath, runtime, publishedReference: parentPublishedReference, markdown: parentBytes.toString('utf8') }) : {};
   // An exact historical Parent schema may be equivalent to the registered
   // contract while retaining a different immutable commit locator. Accept
@@ -132,6 +149,7 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     status,
     createdAt: flags['created-at'] || new Date()
   });
+  if (implicitOverwriteParent) assertImplicitOverwriteParent(implicitOverwriteParent, markdown);
   const referenceQualification = await qualifyLocalCreationReferences({ contract, markdown, workspaceRoot, artifactRelativePath });
   if (referenceQualification.state !== 'qualified') {
     // Fail before writing the candidate; preflight and normal author use this
@@ -156,7 +174,8 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     await assertAuthorSnapshot(workspaceRoot, stateSnapshot);
   };
   const verifySourceInputs = async () => {
-    if (parentBytes && !(await readFile(parentPath)).equals(parentBytes)) throw Error('portable.cli.author.parent.input-drift');
+    if (implicitParentSnapshot) await assertAuthorSnapshot(workspaceRoot, implicitParentSnapshot);
+    else if (parentBytes && !(await readFile(parentPath)).equals(parentBytes)) throw Error('portable.cli.author.parent.input-drift');
     const currentReferences = await qualifyLocalCreationReferences({ contract, markdown, workspaceRoot, artifactRelativePath });
     if (currentReferences.state !== 'qualified') throw Error('portable.cli.author.local-reference.input-drift');
   };
@@ -565,6 +584,43 @@ function safeWorkspaceDirectory(root, relative) {
 function labelFromSchemaId(id = '') {
   const tail = String(id || '').split('.').filter(Boolean).slice(-2, -1)[0] || String(id || 'artifact');
   return tail.charAt(0).toUpperCase() + tail.slice(1);
+}
+
+// Only the renderer's exact, locally recoverable predecessor declaration is
+// eligible for implicit Parent retention. Do not guess external sources,
+// repair historical references, or silently refresh a stale Parent digest.
+function recoverImplicitOverwriteParent(predecessor) {
+  const markdown = predecessor.bytes.toString('utf8');
+  const parsed = parseArtifactMarkdown(markdown);
+  const parent = parsed.envelope.parent;
+  const entries = parsed.integrity.entries.filter((entry) => entry.towards !== 'self');
+  const fail = (reason) => { throw Error(`portable.cli.author.overwrite.parent.${reason}: ${predecessor.relative}: review the predecessor and supply its exact --parent (and source/proof where required), or --no-parent only for an intentional parentless revision.`); };
+  if (!parsed.hasContinuityContext || !parsed.envelope.current.schema.id || canonicalC14nV2SelfState(markdown).state !== 'verified') fail('predecessor-unqualified');
+  const hasParentBlock = /^- Parent\s*$/m.test(markdown.split(/^---\s*$/m, 1)[0]);
+  if (!parent.trace) {
+    if (hasParentBlock || parent.schema.id || parent.origin || entries.length) fail('declaration-unresolved');
+    return { reference: '', parent, entries };
+  }
+  const trace = parent.trace.replace(/\\/g, '/');
+  if (classifyParentRecoveryReference(trace).kind !== 'local-relative' || trace.startsWith('/') || /^[A-Za-z]:/.test(trace) || /[?#%\u0000-\u001f]/.test(trace)) fail('explicit-source-required');
+  const reference = normalizeWorkspaceRelativePath(path.posix.join(path.posix.dirname(predecessor.relative), trace));
+  if (!reference || reference === predecessor.relative) fail('declaration-unresolved');
+  return { reference, parent, entries };
+}
+
+function assertImplicitOverwriteParent(expected, markdown) {
+  const candidate = parseArtifactMarkdown(markdown);
+  const entries = candidate.integrity.entries.filter((entry) => entry.towards !== 'self');
+  // Compare exact parsed Parent fields, recovery locators and digest entries.
+  // A candidate must not silently change even a historical Parent witness.
+  if (JSON.stringify(candidate.envelope.parent) !== JSON.stringify(expected.parent)
+      || JSON.stringify(entries.map(parentIntegrityWitness)) !== JSON.stringify(expected.entries.map(parentIntegrityWitness))) {
+    throw Error('portable.cli.author.overwrite.parent.preservation-blocked: the rendered candidate changes the predecessor Parent declaration or integrity witness; qualify the exact Parent explicitly or use the applicable lineage-maintenance operation.');
+  }
+}
+
+function parentIntegrityWitness(entry) {
+  return { method: entry.method, methodRaw: entry.methodRaw, declaredMethod: entry.declaredMethod, towards: entry.towards, towardsLabel: entry.towardsLabel, value: entry.value };
 }
 
 function resolveParentReference(flags = {}, state = {}) {

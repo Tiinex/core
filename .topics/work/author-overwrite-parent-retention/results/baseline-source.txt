@@ -1,0 +1,262 @@
+TAP version 13
+# Subtest: existing target preflight preserves exact workspace bytes
+ok 1 - existing target preflight preserves exact workspace bytes
+  ---
+  duration_ms: 232.928315
+  type: 'test'
+  ...
+# Subtest: existing target validate-only preserves exact workspace bytes
+ok 2 - existing target validate-only preserves exact workspace bytes
+  ---
+  duration_ms: 112.956184
+  type: 'test'
+  ...
+# Subtest: blocked overwrite preserves predecessor and state
+ok 3 - blocked overwrite preserves predecessor and state
+  ---
+  duration_ms: 108.241521
+  type: 'test'
+  ...
+# Subtest: blocked overwrite preflight preserves predecessor and state
+ok 4 - blocked overwrite preflight preserves predecessor and state
+  ---
+  duration_ms: 101.771371
+  type: 'test'
+  ...
+# Subtest: qualified overwrite retains only candidate and matching state; collision fails closed
+ok 5 - qualified overwrite retains only candidate and matching state; collision fails closed
+  ---
+  duration_ms: 151.534863
+  type: 'test'
+  ...
+# Subtest: new path preflight and rejection leave no files; keep-invalid cannot destroy existing target
+ok 6 - new path preflight and rejection leave no files; keep-invalid cannot destroy existing target
+  ---
+  duration_ms: 130.879492
+  type: 'test'
+  ...
+# Subtest: new path preflight creates neither candidate directories nor continuation state
+ok 7 - new path preflight creates neither candidate directories nor continuation state
+  ---
+  duration_ms: 7.305861
+  type: 'test'
+  ...
+# Subtest: incoming Parent digest is preserved in preflight; actual overwrite does not silently reseal descendants
+ok 8 - incoming Parent digest is preserved in preflight; actual overwrite does not silently reseal descendants
+  ---
+  duration_ms: 179.64516
+  type: 'test'
+  ...
+# Subtest: stage input exception preserves predecessor, even with keep-invalid and preflight
+ok 9 - stage input exception preserves predecessor, even with keep-invalid and preflight
+  ---
+  duration_ms: 150.842007
+  type: 'test'
+  ...
+# Subtest: external input drift during qualification blocks and never restores over newer bytes
+ok 10 - external input drift during qualification blocks and never restores over newer bytes
+  ---
+  duration_ms: 111.438834
+  type: 'test'
+  ...
+# Subtest: Decision overwrite preflight preserves governing bytes
+ok 11 - Decision overwrite preflight preserves governing bytes
+  ---
+  duration_ms: 131.644596
+  type: 'test'
+  ...
+# Subtest: implicit overwrite retains original Parent with missing continuation state
+not ok 12 - implicit overwrite retains original Parent with missing continuation state
+  ---
+  duration_ms: 90.660519
+  type: 'test'
+  location: '/tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:152:49'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + ''
+    - '.topics/work/author/001-task.trace.md'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: '.topics/work/author/001-task.trace.md'
+  actual: ''
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:162:57)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: implicit overwrite retains original Parent with other continuation state
+not ok 13 - implicit overwrite retains original Parent with other continuation state
+  ---
+  duration_ms: 127.783712
+  type: 'test'
+  location: '/tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:152:49'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + '.topics/work/author/002-other.trace.md'
+    - '.topics/work/author/001-task.trace.md'
+                             ^
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: '.topics/work/author/001-task.trace.md'
+  actual: '.topics/work/author/002-other.trace.md'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:162:57)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: implicit overwrite retains original Parent with self continuation state
+not ok 14 - implicit overwrite retains original Parent with self continuation state
+  ---
+  duration_ms: 80.135406
+  type: 'test'
+  location: '/tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:152:49'
+  failureType: 'testCodeFailure'
+  error: 'portable.cli.author.path.conflict'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    runCommonAuthorCli (file:///tmp/parent-loss/work/core/src/tooling/portable/adapters/cli/cli.common-author.js:74:214)
+    async TestContext.<anonymous> (file:///tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:161:13)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: implicit Decision overwrite with absent continuation state preserves Parent witness; explicit same Parent still works
+not ok 15 - implicit Decision overwrite with absent continuation state preserves Parent witness; explicit same Parent still works
+  ---
+  duration_ms: 141.644145
+  type: 'test'
+  location: '/tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:172:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + ''
+    - '.topics/work/author/001-task.trace.md'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: '.topics/work/author/001-task.trace.md'
+  actual: ''
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:181:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: genuinely parentless implicit overwrite stays parentless despite unrelated continuation state
+not ok 16 - genuinely parentless implicit overwrite stays parentless despite unrelated continuation state
+  ---
+  duration_ms: 95.544032
+  type: 'test'
+  location: '/tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:187:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + '.topics/work/author/001-1-evidence.trace.md'
+    - ''
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: ''
+  actual: '.topics/work/author/001-1-evidence.trace.md'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:192:57)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: implicit overwrite fails closed on changed local Parent digest, not a silent reseal
+not ok 17 - implicit overwrite fails closed on changed local Parent digest, not a silent reseal
+  ---
+  duration_ms: 133.352257
+  type: 'test'
+  location: '/tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:197:1'
+  failureType: 'testCodeFailure'
+  error: 'Missing expected rejection.'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  operator: 'rejects'
+  stack: |-
+    async TestContext.<anonymous> (file:///tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:202:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: implicit overwrite fails closed on unavailable local Parent
+ok 18 - implicit overwrite fails closed on unavailable local Parent
+  ---
+  duration_ms: 81.634692
+  type: 'test'
+  ...
+# Subtest: external predecessor Parent needs explicit source qualification; exact explicit control succeeds
+not ok 19 - external predecessor Parent needs explicit source qualification; exact explicit control succeeds
+  ---
+  duration_ms: 116.271094
+  type: 'test'
+  location: '/tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:211:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    The input did not match the regular expression /overwrite.parent.explicit-source-required/. Input:
+    
+    'Error: portable.cli.author.path.conflict'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+  error: 'portable.cli.author.path.conflict'
+  stack: |-
+    runCommonAuthorCli (file:///tmp/parent-loss/work/core/src/tooling/portable/adapters/cli/cli.common-author.js:74:214)
+    async waitForActual (node:assert:566:5)
+    async Function.rejects (node:assert:687:25)
+    async TestContext.<anonymous> (file:///tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:217:3)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  operator: 'rejects'
+  stack: |-
+    async TestContext.<anonymous> (file:///tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:217:3)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: implicit rejected overwrite preserves exact workspace bytes
+not ok 20 - implicit rejected overwrite preserves exact workspace bytes
+  ---
+  duration_ms: 72.881715
+  type: 'test'
+  location: '/tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:224:1'
+  failureType: 'testCodeFailure'
+  error: 'portable.cli.author.path.conflict'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    runCommonAuthorCli (file:///tmp/parent-loss/work/core/src/tooling/portable/adapters/cli/cli.common-author.js:74:214)
+    async TestContext.<anonymous> (file:///tmp/parent-loss/work/core/test/common-author-overwrite-integrity.test.mjs:227:19)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: new path still uses ordinary continuation default, even with overwrite flag
+ok 21 - new path still uses ordinary continuation default, even with overwrite flag
+  ---
+  duration_ms: 91.484616
+  type: 'test'
+  ...
+1..21
+# tests 21
+# suites 0
+# pass 13
+# fail 8
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3984.258547

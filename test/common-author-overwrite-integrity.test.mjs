@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runCommonAuthorCli } from '../src/tooling/portable/adapters/cli/cli.common-author.js';
 import { canonicalC14nV2SelfState } from '../src/integrity/integrity.c14nV2.js';
+import { parseArtifactMarkdown } from '../src/artifacts/artifact.parse.js';
 
 const TASK = `# Check Publication Boundary\n\n## Objective\n\nTest a bounded schema publication authoring flow.\n\n## Done Criteria\n\nThe comparison is reported without any remote changes.\n\n## Dependencies\n\nNone for this isolated test.\n\n## Scope\n\nLocal scratch workspace only.`;
 const EVIDENCE = `# Schema Publication Evidence\n\n## Supported Claim Or Question\n\n- Supported Claim Or Question: Does the Parent use exact current registered Task schema authority?\n- Evidence Role: Local synthetic exact-schema comparison only.\n\n## Provenance\n\n- Known Source: isolated Task created and sealed by the same author operation.\n- Preservation Basis: the exact test Task bytes are preserved in this temporary Workspace.\n- Provenance Limits: simulated local source only.\n\n## Evidence Material\n\n- parent-task\n  - Material: exact local Task artifact in the temporary Workspace.\n  - Material Kind: qualified local Markdown artifact\n  - Description: Current Schema and integrity of the Task Parent are the focus of the comparison.\n\n## Preservation And Fidelity\n\n- Preservation State: exact local bytes held in the temporary Workspace during this test.\n- Fidelity Notes: the Task is read directly from the local original file.\n- Known Losses: none in the local comparison; no remote proof is implied.\n\n## Interpretation Limits\n\n- Does Not Prove: published authority beyond the loaded current registered Task material.\n- Must Not Be Treated As: remote authorization or historical schema promotion.\n- Not Yet Used As: release evidence outside this isolated test.`;
@@ -37,7 +38,7 @@ async function fixture(t) {
   }
   assert.equal((await author(TASK,{schema:'tiinex.task.v1',path:taskPath,parent:''})).status,'qualified');
   assert.equal((await author(EVIDENCE)).status,'qualified');
-  return {root,author};
+  return {root,author,body};
 }
 async function inventory(root) {
   const result={};
@@ -135,4 +136,100 @@ test('Decision overwrite preflight preserves governing bytes', async t => {
   const before=await inventory(root);
   const r=await author(decision.replace('original bounded','changed bounded'),{...flags,overwrite:true,preflight:true});
   assert.equal(r.status,'qualified-preflight');assert.deepEqual(r.artifact.predecessor,{present:true,disposition:'preserved'});assert.deepEqual(await inventory(root),before);
+});
+
+
+// A revision of an existing exact path must not use new-artifact continuation
+// defaults, even if the session has no state or points at a different artifact.
+const parentWitness = markdown => {
+  const parsed = parseArtifactMarkdown(markdown);
+  return { parent: parsed.envelope.parent, entries: parsed.integrity.entries.filter(e=>e.towards !== 'self') };
+};
+async function implicitRevision(f, markdown=changed, opts={}) {
+  await writeFile(f.body, markdown);
+  return invoke(f.root, { schema:'tiinex.evidence.v1',path:evidencePath,body:f.body,overwrite:true,...opts });
+}
+for (const state of ['missing','other','self']) test(`implicit overwrite retains original Parent with ${state} continuation state`,async t=>{
+  const f=await fixture(t);const original=await readFile(path.join(f.root,evidencePath),'utf8');
+  if(state==='missing') await rm(path.join(f.root,statePath));
+  if(state==='other') {
+    const other='.topics/work/author/002-other.trace.md';
+    assert.equal((await f.author(TASK,{schema:'tiinex.task.v1',path:other,parent:''})).status,'qualified');
+  }
+  const before=await inventory(f.root);
+  for(const mode of ['preflight','validate-only']) {
+    const r=await implicitRevision(f,changed,{[mode]:true});
+    assert.equal(r.status,'qualified-preflight');assert.equal(r.artifact.parentPath,taskPath);
+    assert.deepEqual(await inventory(f.root),before);
+  }
+  const r=await implicitRevision(f);assert.equal(r.status,'qualified');assert.equal(r.artifact.parentPath,taskPath);
+  const result=await readFile(path.join(f.root,evidencePath),'utf8');
+  assert.deepEqual(parentWitness(result),parentWitness(original));
+  assert.equal(canonicalC14nV2SelfState(result).state,'verified');
+  assert.ok(result.includes('Changed candidate, still qualified.'));
+  assert.equal(JSON.parse(await readFile(path.join(f.root,statePath),'utf8')).lastAuthoredPath,evidencePath);
+});
+test('implicit Decision overwrite with absent continuation state preserves Parent witness; explicit same Parent still works',async t=>{
+  const f=await fixture(t);
+  const decisionPath='.topics/work/author/001-2-decision.trace.md';
+  const decision='# Fixture Decision\n\n## Decision\n\n- State: provisional\n- Decision: preserve the declared Parent.';
+  const flags={schema:'tiinex.decision.v1',path:decisionPath,parent:taskPath};
+  assert.equal((await f.author(decision,flags)).status,'qualified');
+  const original=await readFile(path.join(f.root,decisionPath),'utf8');
+  await rm(path.join(f.root,statePath));const before=await inventory(f.root);
+  const opts={schema:'tiinex.decision.v1',path:decisionPath};
+  assert.equal((await implicitRevision(f,decision,{...opts,preflight:true})).artifact.parentPath,taskPath);
+  assert.deepEqual(await inventory(f.root),before);
+  assert.equal((await implicitRevision(f,decision,opts)).status,'qualified');
+  assert.deepEqual(parentWitness(await readFile(path.join(f.root,decisionPath),'utf8')),parentWitness(original));
+  assert.equal((await f.author(decision,{...flags,overwrite:true})).status,'qualified');
+});
+test('genuinely parentless implicit overwrite stays parentless despite unrelated continuation state',async t=>{
+  const f=await fixture(t);const before=await inventory(f.root);
+  const flags={schema:'tiinex.task.v1',path:taskPath};
+  const original=await readFile(path.join(f.root,taskPath),'utf8');
+  const pre=await implicitRevision(f,TASK,{...flags,preflight:true});
+  assert.equal(pre.status,'qualified-preflight');assert.equal(pre.artifact.parentPath,'');
+  assert.deepEqual(await inventory(f.root),before);
+  assert.equal((await implicitRevision(f,TASK,flags)).status,'qualified');
+  assert.deepEqual(parentWitness(await readFile(path.join(f.root,taskPath),'utf8')),parentWitness(original));
+});
+test('implicit overwrite fails closed on changed local Parent digest, not a silent reseal',async t=>{
+  const f=await fixture(t);
+  assert.equal((await f.author(TASK.replace('Test a bounded','Revise the bounded'),{schema:'tiinex.task.v1',path:taskPath,parent:'',overwrite:true})).status,'qualified');
+  const before=await inventory(f.root);
+  for(const mode of [{preflight:true},{}]) {
+    await assert.rejects(()=>implicitRevision(f,changed,mode),/overwrite.parent.preservation-blocked/);
+    assert.deepEqual(await inventory(f.root),before);
+  }
+});
+test('implicit overwrite fails closed on unavailable local Parent',async t=>{
+  const f=await fixture(t);await rm(path.join(f.root,taskPath));const before=await inventory(f.root);
+  await assert.rejects(()=>implicitRevision(f,changed,{preflight:true}));
+  await assert.rejects(()=>implicitRevision(f));assert.deepEqual(await inventory(f.root),before);
+});
+test('external predecessor Parent needs explicit source qualification; exact explicit control succeeds',async t=>{
+  const f=await fixture(t);
+  const externalPath='.topics/work/author/003-external.trace.md';
+  const flags={path:externalPath,parent:'external::'+taskPath,'parent-source':path.join(f.root,taskPath),'parent-reference':'https://github.com/Tiinex/core/blob/1111111111111111111111111111111111111111/'+taskPath};
+  assert.equal((await f.author(EVIDENCE,flags)).status,'qualified');
+  const before=await inventory(f.root);
+  await assert.rejects(()=>implicitRevision(f,changed,{path:externalPath,preflight:true}),/overwrite.parent.explicit-source-required/);
+  await assert.rejects(()=>implicitRevision(f,changed,{path:externalPath}),/overwrite.parent.explicit-source-required/);
+  assert.deepEqual(await inventory(f.root),before);
+  const original=await readFile(path.join(f.root,externalPath),'utf8');
+  assert.equal((await f.author(changed,{...flags,overwrite:true})).status,'qualified');
+  assert.deepEqual(parentWitness(await readFile(path.join(f.root,externalPath),'utf8')),parentWitness(original));
+});
+test('implicit rejected overwrite preserves exact workspace bytes',async t=>{
+  const f=await fixture(t);const before=await inventory(f.root);
+  for(const mode of [{preflight:true},{}]) {
+    assert.equal((await implicitRevision(f,invalid,mode)).status,'blocked');
+    assert.deepEqual(await inventory(f.root),before);
+  }
+});
+test('new path still uses ordinary continuation default, even with overwrite flag',async t=>{
+  const f=await fixture(t);const newPath='.topics/work/author/001-1-1-followup.trace.md';
+  const r=await implicitRevision(f,EVIDENCE,{path:newPath,preflight:true});
+  assert.equal(r.status,'qualified-preflight');assert.equal(r.artifact.parentPath,evidencePath);
 });

@@ -1,0 +1,124 @@
+TAP version 13
+# Subtest: existing target preflight preserves exact workspace bytes
+ok 1 - existing target preflight preserves exact workspace bytes
+  ---
+  duration_ms: 5319.360584
+  type: 'test'
+  ...
+# Subtest: existing target validate-only preserves exact workspace bytes
+ok 2 - existing target validate-only preserves exact workspace bytes
+  ---
+  duration_ms: 5298.045667
+  type: 'test'
+  ...
+# Subtest: blocked overwrite preserves predecessor and state
+ok 3 - blocked overwrite preserves predecessor and state
+  ---
+  duration_ms: 4531.914169
+  type: 'test'
+  ...
+# Subtest: blocked overwrite preflight preserves predecessor and state
+ok 4 - blocked overwrite preflight preserves predecessor and state
+  ---
+  duration_ms: 5140.32786
+  type: 'test'
+  ...
+# Subtest: qualified overwrite retains only candidate and matching state; collision fails closed
+ok 5 - qualified overwrite retains only candidate and matching state; collision fails closed
+  ---
+  duration_ms: 7184.015058
+  type: 'test'
+  ...
+# Subtest: new path preflight and rejection leave no files; keep-invalid cannot destroy existing target
+ok 6 - new path preflight and rejection leave no files; keep-invalid cannot destroy existing target
+  ---
+  duration_ms: 9252.097448
+  type: 'test'
+  ...
+# Subtest: new path preflight creates neither candidate directories nor continuation state
+ok 7 - new path preflight creates neither candidate directories nor continuation state
+  ---
+  duration_ms: 1265.883826
+  type: 'test'
+  ...
+# Subtest: incoming Parent digest is preserved in preflight; actual overwrite does not silently reseal descendants
+ok 8 - incoming Parent digest is preserved in preflight; actual overwrite does not silently reseal descendants
+  ---
+  duration_ms: 8111.614044
+  type: 'test'
+  ...
+# Subtest: Decision overwrite preflight preserves governing bytes
+ok 9 - Decision overwrite preflight preserves governing bytes
+  ---
+  duration_ms: 6765.332131
+  type: 'test'
+  ...
+# Subtest: implicit overwrite retains original Parent with missing continuation state
+ok 10 - implicit overwrite retains original Parent with missing continuation state
+  ---
+  duration_ms: 8039.270768
+  type: 'test'
+  ...
+# Subtest: implicit overwrite retains original Parent with other continuation state
+ok 11 - implicit overwrite retains original Parent with other continuation state
+  ---
+  duration_ms: 8103.425426
+  type: 'test'
+  ...
+# Subtest: implicit overwrite retains original Parent with self continuation state
+ok 12 - implicit overwrite retains original Parent with self continuation state
+  ---
+  duration_ms: 6648.573466
+  type: 'test'
+  ...
+# Subtest: implicit Decision overwrite with absent continuation state preserves Parent witness; explicit same Parent still works
+ok 13 - implicit Decision overwrite with absent continuation state preserves Parent witness; explicit same Parent still works
+  ---
+  duration_ms: 6713.180663
+  type: 'test'
+  ...
+# Subtest: genuinely parentless implicit overwrite stays parentless despite unrelated continuation state
+ok 14 - genuinely parentless implicit overwrite stays parentless despite unrelated continuation state
+  ---
+  duration_ms: 5618.64822
+  type: 'test'
+  ...
+# Subtest: implicit overwrite fails closed on changed local Parent digest, not a silent reseal
+ok 15 - implicit overwrite fails closed on changed local Parent digest, not a silent reseal
+  ---
+  duration_ms: 6267.567095
+  type: 'test'
+  ...
+# Subtest: implicit overwrite fails closed on unavailable local Parent
+ok 16 - implicit overwrite fails closed on unavailable local Parent
+  ---
+  duration_ms: 4273.716084
+  type: 'test'
+  ...
+# Subtest: external predecessor Parent needs explicit source qualification; exact explicit control succeeds
+ok 17 - external predecessor Parent needs explicit source qualification; exact explicit control succeeds
+  ---
+  duration_ms: 6567.680667
+  type: 'test'
+  ...
+# Subtest: implicit rejected overwrite preserves exact workspace bytes
+ok 18 - implicit rejected overwrite preserves exact workspace bytes
+  ---
+  duration_ms: 5139.688875
+  type: 'test'
+  ...
+# Subtest: new path still uses ordinary continuation default, even with overwrite flag
+ok 19 - new path still uses ordinary continuation default, even with overwrite flag
+  ---
+  duration_ms: 3009.782607
+  type: 'test'
+  ...
+1..19
+# tests 19
+# suites 0
+# pass 19
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 114690.740052

@@ -1,0 +1,87 @@
+# Continuity Context
+
+- Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/tiinex.root.v1.schema.md)
+- Current
+  - Current Schema: [tiinex.feedback.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/core/feedback/tiinex.feedback.v1.schema.md)
+  - Created At: 2026-12-05 18:48:46
+  - Authors: Forge (ChatGPT)
+  - Why: Report reproduced continuity loss to Tiinex maintainers; local writer fallback because the exact Feedback creation renderer is unavailable.
+  - Summary: Portable author overwrite silently discards an existing Parent
+  - Status: draft/local
+
+---
+
+# Portable author overwrite silently discards an existing Parent
+
+## Observed Signal
+
+The portable author overwrite returned qualified while deleting an existing Parent relationship, reproducible in a fresh disposable Workspace.
+
+## Source
+
+Forge (ChatGPT), direct local execution using the carried portable bootstrap; original source identities and exact reproduction are below.
+
+## Interpretation
+
+This is a continuity-preservation defect candidate, not an ordinary invalid-input diagnostic: successful qualification did not protect an existing declared edge. The explicit-Parent control localizes the observed behavior but does not establish its internal cause.
+
+## Limits
+
+This reports exact observed behavior on one portable runtime composition and one Decision shape, not a general claim about every host, latest Core, all schemas, or every earlier overwrite correction. The full runtime version identity is above. Whether the defect originates in command argument defaulting, template rendering, or overwrite transaction validation remains unverified. No remote mutation, production change or project-wide destructive test was performed.
+
+Separate tooling limitation during feedback creation: `author --schema tiinex.feedback.v1 ... --preflight` returned exit 1, `portable.cli.author.creation-contract.blocked:tiinex.feedback.v1:creation.renderer.missing`. `make-writer-brief` explicitly reports `llm-writer-fallback`, not exact create capability. This is a missing capability, not another demonstrated destructive bug.
+
+## Feedback Target
+
+- Target: Tiinex portable common `author --overwrite` transaction, including `--preflight` (Core 0.60.0 in the exact carried bootstrap).
+- Runtime identity: `composition.sha256=e5dc8bdb712db01f3266e50e8dd5edbc81100fa3f28fd839eb922dab79e9d584`; `runtimeSha256=6f5555dd5f1a59b7f8cfb510269dab404d1ffbe953aa240f43b4dfd276a22f44`; `contentSha256=fc415342fa976cb31a474a815bea62fa9d55bd23dfac948132a9879a8cb3cde8`; bundle manifest SHA-256 `a8b412f2d1d36a5d29d9aa5b06807919c98df492c6929eeb006a35d1ad15c635`.
+- Observed in SimBlockTower migration maintenance; reproduced 2026-12-05 in an isolated disposable Workspace. Earlier Core author-overwrite correction is not assumed to be installed or identical to this consumer runtime.
+
+## Feedback Received
+
+Forge observed that a body-only overwrite of an existing qualified Decision, without a new `--parent` option, reported a clean qualified result but removed the existing declared Parent and Parent integrity entry. The Decision became parentless. A locally enforced rooted Project-ancestry guard then rejected the real migration candidate; its original bytes were restored and the transaction repeated with explicit correct Parent. No broken artifact is retained in the delivered Project.
+
+### Minimal reproduction
+
+Material was copied byte-exactly from the qualified predecessor carrier `sim-block-tower-002-1-1-1-1-1-1.handoff-package.zip` (SHA-256 `74672a405f391259641bf4a776a08842225af4ce6385940d8e19a475bd27c703`). The four necessary input files also independently match the Git blob identities of published immutable revision `9b99ac0209cc5dd224f4dc8356b46dad44f6b9f5`:
+
+- [.topics/transport/001-3-passenger-custody.decision.trace.md](https://github.com/Tiinusen/sim-block-tower/blob/9b99ac0209cc5dd224f4dc8356b46dad44f6b9f5/.topics/transport/001-3-passenger-custody.decision.trace.md) — Git blob `a91f1502de1db905de2f7e60b1c0cb10aa8c14ea`; SHA-256 `977356399f83e43b91820fed7dac60b2096ff042acd1fb2dbb9a6aed03ef9b92`.
+- [.topics/transport/001-transport.trace.md](https://github.com/Tiinusen/sim-block-tower/blob/9b99ac0209cc5dd224f4dc8356b46dad44f6b9f5/.topics/transport/001-transport.trace.md) — Git blob `fa9af2e0a7cf70a765a4ef8666e2bb6999052cbc`; SHA-256 `ea05ecd3547285beda8b9f958f8d9f62abba7ae6c5e5e97eaef4233b9f115b89`.
+- [.topics/001-sim-block-tower.project.trace.md](https://github.com/Tiinusen/sim-block-tower/blob/9b99ac0209cc5dd224f4dc8356b46dad44f6b9f5/.topics/001-sim-block-tower.project.trace.md) — Git blob `0dec261bda5aa3125f6c97ba4011048d5965f6f2`; SHA-256 `cebb04c42914032d8fc05f94ce81dcb9a0a554dad94d984e516d8bbb8af956c9`.
+- [.topics/.workspaces/sim-block-tower.workspace.md](https://github.com/Tiinusen/sim-block-tower/blob/9b99ac0209cc5dd224f4dc8356b46dad44f6b9f5/.topics/.workspaces/sim-block-tower.workspace.md) — Git blob `594dad065abd1e81dfac55c3136f6cffae7c1db2`; SHA-256 `690abd65b8c99a9c7cd37ee4f7e6f8c3fa3cf428a7e77c007306836145faa00a`.
+
+1. Copy only those four files preserving repository-relative paths into a disposable Workspace. Save exact target bytes. Extract the target's body between the envelope/body separator and the Continuity Integrity separator to a separate `body.md` (no semantic edits needed).
+2. Run the exact carried portable executable, with `WORKSPACE` and `BODY` set to those local paths:
+
+   ```sh
+   node "$PORTABLE" author "$WORKSPACE" \
+     --schema tiinex.decision.v1 \
+     --path .topics/transport/001-3-passenger-custody.decision.trace.md \
+     --body "$BODY" \
+     --why "Disposable reproduction of overwrite Parent retention" \
+     --authors "Forge (ChatGPT)" --overwrite --preflight
+   ```
+
+3. Preflight exits 0: `status=qualified-preflight`, `artifact.predecessor.present=true`, `artifact.predecessor.disposition=preserved`, `artifact.written=false`, `artifact.parentPath=""`, `artifact.parentSchemaReferenceAuthority=null`, `artifact.selfIntegrity=verified`, findings 0 errors/0 warnings/10 infos. Existing bytes are unchanged at preflight.
+4. Run identical command without `--preflight`. Exit 0, `status=qualified`, empty `artifact.parentPath`. The actual replacement lacks the `- Parent` block and Parent integrity footer although its original declared Parent was `.topics/transport/001-transport.trace.md`. Source SHA-256 `977356399f83e43b91820fed7dac60b2096ff042acd1fb2dbb9a6aed03ef9b92`; observed replacement SHA-256 `c587cee225584e856957f14de4d3b49109b69610136b6f5b6ef2ac6e7428cfbd` (timestamp-sensitive output, not expected constant across reproduction).
+5. Restore the exact original target bytes. Repeat preflight and apply adding `--parent .topics/transport/001-transport.trace.md`. Both exit 0, return the actual Parent path, and retain the Parent envelope and integrity relation (`-_0Bs2dnppFUwRALKZlCPsF5bQ0Y6E80CFYd6AQOEqU`). Control output SHA-256 `bbed2422585ef22e776a0c3b89bcc6ab429d10ff7e7165f71d5658ee68cbf621` (timestamp-sensitive).
+
+### Expected behavior
+
+An ordinary body-only overwrite of an existing qualified artifact should preserve its declared continuity unless a separately explicit, qualified change of Parent is requested. If the operation instead requires an explicit Parent, omitting it should fail closed before mutation; the preflight should expose the reason. A silently parentless replacement must not receive a clean qualification that implies safe preservation of the existing lineage.
+
+## Disposition
+
+- State: actionable, pending Tiinex maintainer investigation; workaround verified locally.
+- Impact: destructive semantic edge loss in otherwise structurally accepted overwrite output; the affected local project guard detected it. A more permissive consumer could carry the parentless result forward.
+- Workaround: use explicit original Parent on overwrite, verify resulting Parent identity and rooted graph, and restore preimage if the result differs unexpectedly.
+- Suggested regression: existing qualified child + body-only overwrite with omitted Parent; preflight must not mutate; apply must retain the exact declared Parent relation or reject and preserve original bytes. Include explicit same-Parent positive control, an actually parentless original, and transactional rollback on failed qualification. Distinguish an intentional re-parent operation from body maintenance.
+- Route: Sigma / Tiinex Anchor or the owning Core/portable author maintainer. No repair or upstream acceptance is claimed here.
+
+---
+
+# Continuity Integrity
+
+- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
+  - Towards: self
+  - Value: MMDJXM9sGcv7IZ89ouvnGd74iBMel_BXLHREyi4Or1I

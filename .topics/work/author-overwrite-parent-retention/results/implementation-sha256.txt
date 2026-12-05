@@ -1,0 +1,3 @@
+400e35351e0bac5baf0533d7632b5c9ae2ed14ad4f265167200d9a494b6bcff6  src/tooling/portable/adapters/cli/cli.common-author.js
+79a5cd1b1dee21e4b5e4e764a01087f6ca2c38712e005b093484f7f0c75c9a44  src/tooling/portable/adapters/cli/cli.help.js
+d84c4580809a1932831565e1eb6b1c100d096a1f4b5b43dca3c1d9f10fb0d7c7  test/common-author-overwrite-integrity.test.mjs

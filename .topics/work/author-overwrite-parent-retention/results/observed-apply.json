@@ -1,0 +1,39 @@
+{
+  "schema": "tiinex.portable.common-author.result.v1",
+  "operation": "author",
+  "status": "qualified",
+  "artifact": {
+    "path": ".topics/001-1-test-decision.trace.md",
+    "absolutePath": "/tmp/parent-loss/repro/ws/.topics/001-1-test-decision.trace.md",
+    "schemaId": "tiinex.decision.v1",
+    "parentPath": "",
+    "parentSource": "",
+    "parentReference": "",
+    "parentSchemaReferenceAuthority": null,
+    "selfIntegrity": "verified",
+    "written": true,
+    "predecessor": {
+      "present": true,
+      "disposition": "replaced"
+    }
+  },
+  "qualification": {
+    "stage": "staged",
+    "exportReady": false
+  },
+  "findingSummary": {
+    "status": "clean",
+    "counts": {
+      "error": 0,
+      "warning": 0,
+      "info": 10,
+      "total": 10
+    }
+  },
+  "nextAction": "Author the next result artifact with --parent .topics/001-1-test-decision.trace.md; Tooling will preserve and reseal exact local continuity.",
+  "continuationState": {
+    "path": "/tmp/parent-loss/repro/ws/.tiinex/continuation.json",
+    "returnHandoffPath": ""
+  },
+  "boundary": "Common-path authoring composes the shared renderer, c14n-v2 sealing, runtime audit, and staging qualification. It may write only the requested local Workspace artifact and runtime-only .tiinex continuation state; it performs no remote mutation."
+}

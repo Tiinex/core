@@ -1,0 +1,35 @@
+{
+  "schema": "tiinex.portable.common-author.result.v1",
+  "operation": "author",
+  "status": "qualified-preflight",
+  "artifact": {
+    "path": ".topics/001-1-test-decision.trace.md",
+    "schemaId": "tiinex.decision.v1",
+    "written": false,
+    "predecessor": {
+      "present": true,
+      "disposition": "preserved"
+    },
+    "parentPath": "",
+    "parentSource": "",
+    "parentReference": "",
+    "parentSchemaReferenceAuthority": null,
+    "selfIntegrity": "verified",
+    "preflight": true
+  },
+  "qualification": {
+    "stage": "staged",
+    "exportReady": false
+  },
+  "findingSummary": {
+    "status": "clean",
+    "counts": {
+      "error": 0,
+      "warning": 0,
+      "info": 10,
+      "total": 10
+    }
+  },
+  "nextAction": "Run the same author command without --preflight to retain the qualified artifact; no candidate was published; the predecessor and continuation state were preserved.",
+  "boundary": "Pre-author qualification uses the exact normal renderer, c14n-v2 sealing, audit, and staging path, without publishing a candidate, and leaves predecessor and continuation state unchanged. It performs no remote mutation."
+}

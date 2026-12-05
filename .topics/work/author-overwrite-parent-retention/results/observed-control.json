@@ -1,0 +1,55 @@
+{
+  "schema": "tiinex.portable.common-author.result.v1",
+  "operation": "author",
+  "status": "qualified",
+  "artifact": {
+    "path": ".topics/001-1-test-decision.trace.md",
+    "absolutePath": "/tmp/parent-loss/repro/ws/.topics/001-1-test-decision.trace.md",
+    "schemaId": "tiinex.decision.v1",
+    "parentPath": ".topics/001-test-parent.trace.md",
+    "parentSource": "",
+    "parentReference": "",
+    "parentSchemaReferenceAuthority": {
+      "state": "qualified",
+      "kind": "exact-target",
+      "schemaId": "tiinex.topic.v1",
+      "target": "https://github.com/Tiinex/docs/blob/e33bd7ebea209203f8ea41e966ec7b51d1c27f1c/.topics/.schemas/core/topic/tiinex.topic.v1.schema.md",
+      "exactRevisionState": "declared-exact-reference",
+      "provenance": {
+        "state": "qualified",
+        "kind": "historical-declared-exact-reference",
+        "schemaId": "tiinex.topic.v1",
+        "target": "https://github.com/Tiinex/docs/blob/e33bd7ebea209203f8ea41e966ec7b51d1c27f1c/.topics/.schemas/core/topic/tiinex.topic.v1.schema.md",
+        "basis": "exact-historical-parent-current-schema-reference",
+        "parentPath": ".topics/001-test-parent.trace.md",
+        "parentSha256": "125f7a7f2b43f07724fcd653d43ddc676d2ecb115aeb7970e991ee67be4ed6b0"
+      },
+      "boundary": "Historical Parent schema-reference authority is projected only at the exact strength carried by the supplied Parent bytes."
+    },
+    "selfIntegrity": "verified",
+    "written": true,
+    "predecessor": {
+      "present": true,
+      "disposition": "replaced"
+    }
+  },
+  "qualification": {
+    "stage": "staged",
+    "exportReady": false
+  },
+  "findingSummary": {
+    "status": "clean",
+    "counts": {
+      "error": 0,
+      "warning": 0,
+      "info": 14,
+      "total": 14
+    }
+  },
+  "nextAction": "Author the next result artifact with --parent .topics/001-1-test-decision.trace.md; Tooling will preserve and reseal exact local continuity.",
+  "continuationState": {
+    "path": "/tmp/parent-loss/repro/ws/.tiinex/continuation.json",
+    "returnHandoffPath": ""
+  },
+  "boundary": "Common-path authoring composes the shared renderer, c14n-v2 sealing, runtime audit, and staging qualification. It may write only the requested local Workspace artifact and runtime-only .tiinex continuation state; it performs no remote mutation."
+}

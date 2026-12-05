@@ -1,0 +1,37 @@
+# Continuity Context
+
+- Envelope Schema: [tiinex.root.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/tiinex.root.v1.schema.md)
+- Parent
+  - Parent Schema: [tiinex.topic.v1](https://github.com/Tiinex/docs/blob/e33bd7ebea209203f8ea41e966ec7b51d1c27f1c/.topics/.schemas/core/topic/tiinex.topic.v1.schema.md)
+  - Created At: 2026-12-05 19:04:22
+  - Trace: [001-test-parent.trace.md](001-test-parent.trace.md)
+  - Origin:
+    - [relative](001-test-parent.trace.md)
+- Current
+  - Current Schema: [tiinex.decision.v1](https://github.com/Tiinex/docs/blob/302506f90537dc23d6f88ad0bd0bb9c97c6cf9f6/.topics/.schemas/core/decision/tiinex.decision.v1.schema.md)
+  - Created At: 2026-12-05 19:04:23
+  - Authors: Anchor
+  - Summary: Test decision
+  - Status: ready/local
+
+---
+
+# Test decision
+
+## Decision
+
+- State: accepted
+- Subject: Disposable regression fixture
+- Decision: Preserve the declared Parent during a body-only revision.
+
+---
+
+# Continuity Integrity
+
+- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
+  - Towards: [001-test-parent.trace.md](001-test-parent.trace.md)
+  - Value: HfXvb1pWwPNkoGbfMrAUvxtmcIK6I9frehL9Fwev7rE
+
+- [sha256-base64url-c14n-v2](https://github.com/Tiinex/docs/blob/3988951208eb9a8926e84ab42625d4b42fa00c2d/.topics/.validators/sha256-base64url-c14n-v2.validator.md)
+  - Towards: self
+  - Value: 5NUOgOMwt6AO1atMS3oOvqVPTdrOWvN5YFHF3IGxxp0

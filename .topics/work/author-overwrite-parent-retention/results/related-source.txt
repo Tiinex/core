@@ -1,0 +1,466 @@
+TAP version 13
+# Subtest: common author defaults ordinary first-party continuations through directory allocation while exact path remains an intentional override
+ok 1 - common author defaults ordinary first-party continuations through directory allocation while exact path remains an intentional override
+  ---
+  duration_ms: 464.904206
+  type: 'test'
+  ...
+# Subtest: authoring Parent keeps exact canonical declared schema target qualified
+ok 2 - authoring Parent keeps exact canonical declared schema target qualified
+  ---
+  duration_ms: 66.574055
+  type: 'test'
+  ...
+# Subtest: materialization keeps target directory independent from same-workspace Parent directory
+ok 3 - materialization keeps target directory independent from same-workspace Parent directory
+  ---
+  duration_ms: 733.914904
+  type: 'test'
+  ...
+# Subtest: explicit repository-root target directory allocates in the repository root
+ok 4 - explicit repository-root target directory allocates in the repository root
+  ---
+  duration_ms: 17.377525
+  type: 'test'
+  ...
+# Subtest: Workspace-qualified Parent requires durable published recovery and renders only the immutable locator
+ok 5 - Workspace-qualified Parent requires durable published recovery and renders only the immutable locator
+  ---
+  duration_ms: 61.912876
+  type: 'test'
+  ...
+# Subtest: candidate validation blocks persisted Workspace-qualified Parent recovery while historical audit preserves it
+ok 6 - candidate validation blocks persisted Workspace-qualified Parent recovery while historical audit preserves it
+  ---
+  duration_ms: 17.192876
+  type: 'test'
+  ...
+# Subtest: authoring Parent permits direct continuation from exact verified bytes carrying only historical malformed ancestor recovery debt
+ok 7 - authoring Parent permits direct continuation from exact verified bytes carrying only historical malformed ancestor recovery debt
+  ---
+  duration_ms: 25.745105
+  type: 'test'
+  ...
+# Subtest: editor assistance preserves malformed Workspace-qualified Parent debt when no exact durable replacement is proven
+ok 8 - editor assistance preserves malformed Workspace-qualified Parent debt when no exact durable replacement is proven
+  ---
+  duration_ms: 35.239326
+  type: 'test'
+  ...
+# Subtest: editor assistance locates child self mismatch on the primary self Value and offers a deterministic reseal Quick Fix
+ok 9 - editor assistance locates child self mismatch on the primary self Value and offers a deterministic reseal Quick Fix
+  ---
+  duration_ms: 43.418561
+  type: 'test'
+  ...
+# Subtest: editor assistance prioritizes a mutated Parent digest on the Parent Value and offers a deterministic parent+self repair
+ok 10 - editor assistance prioritizes a mutated Parent digest on the Parent Value and offers a deterministic parent+self repair
+  ---
+  duration_ms: 38.439625
+  type: 'test'
+  ...
+# Subtest: self-integrity diagnostic ignores generic field:Value evidence and anchors the Towards:self digest
+ok 11 - self-integrity diagnostic ignores generic field:Value evidence and anchors the Towards:self digest
+  ---
+  duration_ms: 0.776328
+  type: 'test'
+  ...
+# Subtest: editor assistance validates exact schema permalinks against explicit host resolution evidence and offers latest as warning-only stale Quick Fix
+ok 12 - editor assistance validates exact schema permalinks against explicit host resolution evidence and offers latest as warning-only stale Quick Fix
+  ---
+  duration_ms: 8.072618
+  type: 'test'
+  ...
+# Subtest: editor assistance reports an unresolved schema permalink as error and offers master repair only when host resolution proves a latest candidate
+ok 13 - editor assistance reports an unresolved schema permalink as error and offers master repair only when host resolution proves a latest candidate
+  ---
+  duration_ms: 12.782282
+  type: 'test'
+  ...
+# Subtest: local continuation preserves the exact declared Parent Schema target when its reference authority is unresolved
+ok 14 - local continuation preserves the exact declared Parent Schema target when its reference authority is unresolved
+  ---
+  duration_ms: 13.942884
+  type: 'test'
+  ...
+# Subtest: Feedback continuation composes exact inherited Signal creation bindings and renders a valid child
+ok 15 - Feedback continuation composes exact inherited Signal creation bindings and renders a valid child
+  ---
+  duration_ms: 16.581545
+  type: 'test'
+  ...
+# Subtest: editor assistance repairs bare Envelope and Current Schema ids when exact immutable authorities are qualified
+ok 16 - editor assistance repairs bare Envelope and Current Schema ids when exact immutable authorities are qualified
+  ---
+  duration_ms: 6.941418
+  type: 'test'
+  ...
+# Subtest: editor assistance prefers same-Workspace relative schema source when local schema bytes differ from published authority
+ok 17 - editor assistance prefers same-Workspace relative schema source when local schema bytes differ from published authority
+  ---
+  duration_ms: 14.845836
+  type: 'test'
+  ...
+# Subtest: editor assistance emits one Core-owned lineage changeset when schema-reference repair changes an ancestor self digest
+ok 18 - editor assistance emits one Core-owned lineage changeset when schema-reference repair changes an ancestor self digest
+  ---
+  duration_ms: 40.304374
+  type: 'test'
+  ...
+# Subtest: editor Parent repair availability distinguishes verified local fix from unverifiable Parent bytes
+ok 19 - editor Parent repair availability distinguishes verified local fix from unverifiable Parent bytes
+  ---
+  duration_ms: 53.330842
+  type: 'test'
+  ...
+# Subtest: one-document Parent Quick Fix ignores pre-existing broken descendants and edits only focus
+ok 20 - one-document Parent Quick Fix ignores pre-existing broken descendants and edits only focus
+  ---
+  duration_ms: 85.562868
+  type: 'test'
+  ...
+# Subtest: one-document Quick Fix remains blocked for unavailable or unverifiable focused Parent
+ok 21 - one-document Quick Fix remains blocked for unavailable or unverifiable focused Parent
+  ---
+  duration_ms: 43.606029
+  type: 'test'
+  ...
+# Subtest: a qualified Task Parent permits Evidence child without comparing against the Evidence schema
+ok 22 - a qualified Task Parent permits Evidence child without comparing against the Evidence schema
+  ---
+  duration_ms: 223.179515
+  type: 'test'
+  ...
+# Subtest: a Parent with a different unqualified schema revision still fails closed
+ok 23 - a Parent with a different unqualified schema revision still fails closed
+  ---
+  duration_ms: 88.740944
+  type: 'test'
+  ...
+# Subtest: explicit unsafe Parent is rejected instead of silently producing parentless lineage
+ok 24 - explicit unsafe Parent is rejected instead of silently producing parentless lineage
+  ---
+  duration_ms: 16.859812
+  type: 'test'
+  ...
+# Subtest: common author uses accepted historical schema read proof and retains pinned Parent reference
+ok 25 - common author uses accepted historical schema read proof and retains pinned Parent reference
+  ---
+  duration_ms: 870.552521
+  type: 'test'
+  ...
+# Subtest: common author blocks unproved and distinct historical schema without leaving an artifact
+ok 26 - common author blocks unproved and distinct historical schema without leaving an artifact
+  ---
+  duration_ms: 130.788915
+  type: 'test'
+  ...
+# Subtest: existing target preflight preserves exact workspace bytes
+ok 27 - existing target preflight preserves exact workspace bytes
+  ---
+  duration_ms: 302.014287
+  type: 'test'
+  ...
+# Subtest: existing target validate-only preserves exact workspace bytes
+ok 28 - existing target validate-only preserves exact workspace bytes
+  ---
+  duration_ms: 170.72341
+  type: 'test'
+  ...
+# Subtest: blocked overwrite preserves predecessor and state
+ok 29 - blocked overwrite preserves predecessor and state
+  ---
+  duration_ms: 139.672347
+  type: 'test'
+  ...
+# Subtest: blocked overwrite preflight preserves predecessor and state
+ok 30 - blocked overwrite preflight preserves predecessor and state
+  ---
+  duration_ms: 176.099045
+  type: 'test'
+  ...
+# Subtest: qualified overwrite retains only candidate and matching state; collision fails closed
+ok 31 - qualified overwrite retains only candidate and matching state; collision fails closed
+  ---
+  duration_ms: 228.437423
+  type: 'test'
+  ...
+# Subtest: new path preflight and rejection leave no files; keep-invalid cannot destroy existing target
+ok 32 - new path preflight and rejection leave no files; keep-invalid cannot destroy existing target
+  ---
+  duration_ms: 179.222059
+  type: 'test'
+  ...
+# Subtest: new path preflight creates neither candidate directories nor continuation state
+ok 33 - new path preflight creates neither candidate directories nor continuation state
+  ---
+  duration_ms: 7.698973
+  type: 'test'
+  ...
+# Subtest: incoming Parent digest is preserved in preflight; actual overwrite does not silently reseal descendants
+ok 34 - incoming Parent digest is preserved in preflight; actual overwrite does not silently reseal descendants
+  ---
+  duration_ms: 217.576772
+  type: 'test'
+  ...
+# Subtest: stage input exception preserves predecessor, even with keep-invalid and preflight
+ok 35 - stage input exception preserves predecessor, even with keep-invalid and preflight
+  ---
+  duration_ms: 229.972657
+  type: 'test'
+  ...
+# Subtest: external input drift during qualification blocks and never restores over newer bytes
+ok 36 - external input drift during qualification blocks and never restores over newer bytes
+  ---
+  duration_ms: 133.238667
+  type: 'test'
+  ...
+# Subtest: Decision overwrite preflight preserves governing bytes
+ok 37 - Decision overwrite preflight preserves governing bytes
+  ---
+  duration_ms: 193.845607
+  type: 'test'
+  ...
+# Subtest: implicit overwrite retains original Parent with missing continuation state
+ok 38 - implicit overwrite retains original Parent with missing continuation state
+  ---
+  duration_ms: 187.710584
+  type: 'test'
+  ...
+# Subtest: implicit overwrite retains original Parent with other continuation state
+ok 39 - implicit overwrite retains original Parent with other continuation state
+  ---
+  duration_ms: 374.697586
+  type: 'test'
+  ...
+# Subtest: implicit overwrite retains original Parent with self continuation state
+ok 40 - implicit overwrite retains original Parent with self continuation state
+  ---
+  duration_ms: 242.422207
+  type: 'test'
+  ...
+# Subtest: implicit Decision overwrite with absent continuation state preserves Parent witness; explicit same Parent still works
+ok 41 - implicit Decision overwrite with absent continuation state preserves Parent witness; explicit same Parent still works
+  ---
+  duration_ms: 289.712862
+  type: 'test'
+  ...
+# Subtest: genuinely parentless implicit overwrite stays parentless despite unrelated continuation state
+ok 42 - genuinely parentless implicit overwrite stays parentless despite unrelated continuation state
+  ---
+  duration_ms: 193.125251
+  type: 'test'
+  ...
+# Subtest: implicit overwrite fails closed on changed local Parent digest, not a silent reseal
+ok 43 - implicit overwrite fails closed on changed local Parent digest, not a silent reseal
+  ---
+  duration_ms: 317.250672
+  type: 'test'
+  ...
+# Subtest: implicit overwrite fails closed on unavailable local Parent
+ok 44 - implicit overwrite fails closed on unavailable local Parent
+  ---
+  duration_ms: 192.742304
+  type: 'test'
+  ...
+# Subtest: external predecessor Parent needs explicit source qualification; exact explicit control succeeds
+ok 45 - external predecessor Parent needs explicit source qualification; exact explicit control succeeds
+  ---
+  duration_ms: 329.789458
+  type: 'test'
+  ...
+# Subtest: implicit rejected overwrite preserves exact workspace bytes
+ok 46 - implicit rejected overwrite preserves exact workspace bytes
+  ---
+  duration_ms: 132.388727
+  type: 'test'
+  ...
+# Subtest: new path still uses ordinary continuation default, even with overwrite flag
+ok 47 - new path still uses ordinary continuation default, even with overwrite flag
+  ---
+  duration_ms: 101.034542
+  type: 'test'
+  ...
+# Subtest: author commit failure at prepared preserves predecessor and state
+ok 48 - author commit failure at prepared preserves predecessor and state
+  ---
+  duration_ms: 73.181364
+  type: 'test'
+  ...
+# Subtest: author commit failure at sources-staged preserves predecessor and state
+ok 49 - author commit failure at sources-staged preserves predecessor and state
+  ---
+  duration_ms: 71.764785
+  type: 'test'
+  ...
+# Subtest: author commit failure at artifact-published preserves predecessor and state
+ok 50 - author commit failure at artifact-published preserves predecessor and state
+  ---
+  duration_ms: 69.563182
+  type: 'test'
+  ...
+# Subtest: author commit failure at state-published preserves predecessor and state
+ok 51 - author commit failure at state-published preserves predecessor and state
+  ---
+  duration_ms: 52.664272
+  type: 'test'
+  ...
+# Subtest: author commit failure at outputs-written preserves predecessor and state
+ok 52 - author commit failure at outputs-written preserves predecessor and state
+  ---
+  duration_ms: 61.992914
+  type: 'test'
+  ...
+# Subtest: ordinary transaction checks drift after staging, before mutation
+ok 53 - ordinary transaction checks drift after staging, before mutation
+  ---
+  duration_ms: 28.179622
+  type: 'test'
+  ...
+# Subtest: parallel cooperating author cannot take held commit lock
+ok 54 - parallel cooperating author cannot take held commit lock
+  ---
+  duration_ms: 73.058006
+  type: 'test'
+  ...
+# Subtest: hard process interruption at sources-staged is recoverable
+ok 55 - hard process interruption at sources-staged is recoverable
+  ---
+  duration_ms: 190.772507
+  type: 'test'
+  ...
+# Subtest: hard process interruption at artifact-published is recoverable
+ok 56 - hard process interruption at artifact-published is recoverable
+  ---
+  duration_ms: 208.100501
+  type: 'test'
+  ...
+# Subtest: hard process interruption at state-published is recoverable
+ok 57 - hard process interruption at state-published is recoverable
+  ---
+  duration_ms: 219.998403
+  type: 'test'
+  ...
+# Subtest: later external bytes during commit require recovery instead of deletion
+ok 58 - later external bytes during commit require recovery instead of deletion
+  ---
+  duration_ms: 43.364373
+  type: 'test'
+  ...
+# Subtest: identifier-only historical schema authority is qualified without claiming an exact historical revision
+ok 59 - identifier-only historical schema authority is qualified without claiming an exact historical revision
+  ---
+  duration_ms: 1.494479
+  type: 'test'
+  ...
+# Subtest: real active Anchor and Prism identifier-only historical Parents continue directly without current-schema target substitution
+ok 60 - real active Anchor and Prism identifier-only historical Parents continue directly without current-schema target substitution
+  ---
+  duration_ms: 645.362635
+  type: 'test'
+  ...
+# Subtest: identifier-only historical Parent stays identifier-only even when current exact Role schema material is available to authoring
+ok 61 - identifier-only historical Parent stays identifier-only even when current exact Role schema material is available to authoring
+  ---
+  duration_ms: 54.377693
+  type: 'test'
+  ...
+# Subtest: identifier-only continuation fails closed when exact historical Parent bytes fail self-integrity
+ok 62 - identifier-only continuation fails closed when exact historical Parent bytes fail self-integrity
+  ---
+  duration_ms: 7.183583
+  type: 'test'
+  ...
+# Subtest: identifier-only continuation fails closed when historical Current Schema id is missing
+ok 63 - identifier-only continuation fails closed when historical Current Schema id is missing
+  ---
+  duration_ms: 5.173306
+  type: 'test'
+  ...
+# Subtest: identifier-only historical authority never upgrades into same-revision target authority by schema-id equality
+ok 64 - identifier-only historical authority never upgrades into same-revision target authority by schema-id equality
+  ---
+  duration_ms: 1.152799
+  type: 'test'
+  ...
+# Subtest: identifier-only correction still blocks a declared historical schema target that resolves to another schema identity
+ok 65 - identifier-only correction still blocks a declared historical schema target that resolves to another schema identity
+  ---
+  duration_ms: 35.561986
+  type: 'test'
+  ...
+# Subtest: identifier-only correction still blocks malformed historical Parent recovery
+ok 66 - identifier-only correction still blocks malformed historical Parent recovery
+  ---
+  duration_ms: 27.497937
+  type: 'test'
+  ...
+# Subtest: portable operation projection keeps the exact active runtime entrypoint executable
+ok 67 - portable operation projection keeps the exact active runtime entrypoint executable
+  ---
+  duration_ms: 2.897389
+  type: 'test'
+  ...
+# Subtest: focused handoff help exposes pointerless Workspace parent-vs-new-root capability through the active runtime
+ok 68 - focused handoff help exposes pointerless Workspace parent-vs-new-root capability through the active runtime
+  ---
+  duration_ms: 1.203546
+  type: 'test'
+  ...
+# Subtest: author and first formal Handoff help disclose exact local-only author/prefix options
+ok 69 - author and first formal Handoff help disclose exact local-only author/prefix options
+  ---
+  duration_ms: 0.586608
+  type: 'test'
+  ...
+# Subtest: pointerless Workspace manufacture fails closed until carrier continuity intent is explicit
+ok 70 - pointerless Workspace manufacture fails closed until carrier continuity intent is explicit
+  ---
+  duration_ms: 2.734181
+  type: 'test'
+  ...
+# Subtest: Transition discovery help makes workspace-contributed capability discoverable without claiming applicability
+ok 71 - Transition discovery help makes workspace-contributed capability discoverable without claiming applicability
+  ---
+  duration_ms: 0.84455
+  type: 'test'
+  ...
+# Subtest: schema capability description fails closed instead of throwing when no schema module is composed
+ok 72 - schema capability description fails closed instead of throwing when no schema module is composed
+  ---
+  duration_ms: 3.010371
+  type: 'test'
+  ...
+# Subtest: source CLI authoring without schema content fails closed with an explicit content-source requirement
+ok 73 - source CLI authoring without schema content fails closed with an explicit content-source requirement
+  ---
+  duration_ms: 657.60813
+  type: 'test'
+  ...
+# Subtest: explicit CLI content-source flags initialize source runtime composition before command execution
+ok 74 - explicit CLI content-source flags initialize source runtime composition before command execution
+  ---
+  duration_ms: 1335.460931
+  type: 'test'
+  ...
+# Subtest: LLM repair plan cannot downgrade an integrity mismatch behind optional detection findings
+ok 75 - LLM repair plan cannot downgrade an integrity mismatch behind optional detection findings
+  ---
+  duration_ms: 2.819527
+  type: 'test'
+  ...
+# Subtest: root create-artifact does not require a Parent and uses exact Core renderer when available
+ok 76 - root create-artifact does not require a Parent and uses exact Core renderer when available
+  ---
+  duration_ms: 68.608422
+  type: 'test'
+  ...
+1..76
+# tests 76
+# suites 0
+# pass 76
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 9297.365706

@@ -1,0 +1,24 @@
+{
+  "core": {
+    "name": "@tiinex/core",
+    "version": "0.60.0"
+  },
+  "bundle": {
+    "state": "bundled-bootstrap-runtime",
+    "builtAt": "2026-12-05T00:28:52.944Z",
+    "manifestSha256": "1d26f8a6cfdc9a1bbdb7752b3f2068471ba179632a63e4185bd131b9dfe9c62b",
+    "orderingAuthority": "none"
+  },
+  "composition": {
+    "state": "exact-manifest-runtime-and-content-representations",
+    "sha256": "0594293f48f879a06797e16ac667891f7b888537c4fbb312ecebca8a7793388b",
+    "runtimeFiles": 351,
+    "runtimeBytes": 4050059,
+    "runtimeSha256": "6f5555dd5f1a59b7f8cfb510269dab404d1ffbe953aa240f43b4dfd276a22f44",
+    "contentSources": 2,
+    "contentFiles": 388,
+    "contentBytes": 4866132,
+    "contentSha256": "4e5855d93f70f4852746900c56ac3a873f3d27ac177526c40a25132093f9462e",
+    "timestampIndependent": true
+  }
+}
