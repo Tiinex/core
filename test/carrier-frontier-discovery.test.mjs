@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -357,4 +358,62 @@ test('Role/Handoff focus surfaces schema-locator distinction without treating it
   assert.match(distinct.next,/independently verified immutable repository-read receipt/);
   assert.equal(projectFocusedSchemaContinuity(historical.replace('Synthetic Role','Tampered Role'),'business/.topics/roles/test.trace.md').status,'source-self-unqualified');
   assert.equal(projectFocusedSchemaContinuity(seal(base.replace(roleSchema,'https://example.invalid/role.schema.md')),'business/.topics/roles/test.trace.md').status,'unqualified-schema-target');
+});
+
+
+test('exact ordinary Workspace text reads use verified member bytes without promoting files to lineage', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tiinex-carrier-member-read-'));
+  try {
+    const wp = '.topics/.workspaces/tiinex-one.workspace.md';
+    const text = '\ufeff# Källa\r\nVåning 0\r\n';
+    const code = 'export const value = 42;\n';
+    const entries = [
+      finalizeFile({path:wp,mediaType:'text/markdown',content:ws('one')}),
+      finalizeFile({path:'.topics/tasks/001-task.trace.md',mediaType:'text/markdown',content:task('Task','2026-10-19 10:00:00')}),
+      finalizeFile({path:'inputs/01-seed.md',mediaType:'text/markdown',content:text}),
+      finalizeFile({path:'src/check.mjs',mediaType:'text/javascript',content:code}),
+      finalizeFile({path:'inputs/empty.txt',mediaType:'text/plain',content:''}),
+      finalizeFile({path:'inputs/large.txt',mediaType:'text/plain',content:'x'.repeat(65537)}),
+      finalizeFile({path:'inputs/binary.dat',mediaType:'application/octet-stream',data:new Uint8Array([0,255,1])})
+    ];
+    const bundle=manufactureHandoffPackageV1Direct({carrierMode:'workspace',carrierLineage:{dimension:'078-1',parentDimension:'078',checkpointKind:'progression'},workspaceMaterializations:[{id:'one',entries}],workspaceTargets:[{workspaceId:'one',path:wp}],additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
+    assert.equal(bundle.status,'ready',JSON.stringify(bundle.findings));
+    const carrier=path.join(dir,'carrier.zip');
+    await writeFile(carrier,handoffPackageV1ZipBytes(bundle.bundle));
+    const baseline=await discoverCarrierFrontier({carrier,view:'inventory',scope:'all',brief:true});
+    assert.equal(baseline.summary.loadedRecords,2);
+    for (const [member,expected] of [['inputs/01-seed.md',text],['src/check.mjs',code],['inputs/empty.txt','']]) {
+      const focus=`one/${member}`;
+      const result=await discoverCarrierFrontier({carrier,focus,readContent:true,brief:true});
+      assert.equal(result.status,'ready',JSON.stringify(result));
+      assert.equal(result.focus,null);
+      assert.equal(result.processTopology,null);
+      assert.equal(result.sourceRead.focusArg,focus);
+      assert.equal(result.sourceRead.materialKind,'ordinary-workspace-member');
+      assert.equal(result.sourceRead.content,expected);
+      assert.equal(result.sourceRead.byteLength,Buffer.byteLength(expected));
+      assert.equal(result.sourceRead.sha256,createHash('sha256').update(expected).digest('hex'));
+      assert.match(result.sourceRead.authorityBoundary,/not.*lineage/i);
+      assert.equal(result.summary.loadedRecords,2);
+    }
+    const stdout=[]; const io={log:x=>stdout.push(x),error:x=>stdout.push(x)};
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--focus','one/inputs/01-seed.md','--read-content','--brief'],io),0);
+    assert.equal(JSON.parse(stdout.at(-1)).sourceRead.content,text);
+    for(const focus of ['one/inputs/missing.md','other/inputs/01-seed.md','one/inputs/../inputs/01-seed.md','one//inputs/01-seed.md','one/./inputs/01-seed.md','one/inputs/01-SEED.md','inputs/01-seed.md']) {
+      const result=await discoverCarrierFrontier({carrier,focus,readContent:true,brief:true});
+      assert.equal(result.status,'blocked',focus);
+      assert.equal(result.sourceRead,undefined);
+    }
+    for (const [focus,reason] of [['one/inputs/large.txt','read-content-too-large'],['one/inputs/binary.dat','read-content-not-lossless-text']]) {
+      const result=await discoverCarrierFrontier({carrier,focus,readContent:true,brief:true});
+      assert.equal(result.reason,reason);
+      assert.equal(result.sourceRead,undefined);
+    }
+    assert.equal((await discoverCarrierFrontier({carrier,focus:'one/inputs/01-seed.md'})).reason,'focus-unresolved');
+    assert.equal((await discoverCarrierFrontier({carrier,focus:'one/inputs/01-seed.md',readContent:true,processTopology:true})).status,'blocked');
+    assert.equal((await discoverCarrierFrontier({carrier,focus:'one/inputs/01-seed.md',readContent:true,depth:2})).status,'blocked');
+    const trace=await discoverCarrierFrontier({carrier,focus:'one/.topics/tasks/001-task.trace.md',readContent:true,brief:true});
+    assert.ok(trace.focus.nodes.length>0);
+    assert.equal(trace.sourceRead.content,task('Task','2026-10-19 10:00:00'));
+  } finally { await rm(dir,{recursive:true,force:true}); }
 });

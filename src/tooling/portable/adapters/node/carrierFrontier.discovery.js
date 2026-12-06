@@ -5,7 +5,7 @@ import { parseArtifactMarkdown } from '../../../../artifacts/artifact.parse.js';
 import { schemaRegistry } from '../../../../schemas/registry.js';
 import { loadNodePortableInput } from '../../input/node.input.js';
 import { inspectHandoffPackageV1 } from '../../handoff/handoffPackageV1.inspect.js';
-import { listHandoffWorkspaceEntries } from '../../handoff/workspaceByteProvider.js';
+import { listHandoffWorkspaceEntries, resolveHandoffWorkspaceEntry } from '../../handoff/workspaceByteProvider.js';
 import { normalizePortableInput } from '../../input/portable.input.js';
 import { projectPortableLineageOperativeState } from '../../lineage/lineage.operativeState.js';
 import { projectPortableLineageRelationNeighborhood } from '../../lineage/lineage.relationNeighborhood.js';
@@ -162,7 +162,14 @@ export async function discoverCarrierFrontier(input = {}) {
   });
   // Reuse the qualified Core relation projection instead of attempting to
   // infer a controlling Task or a semantic currentness winner from leaf order.
-  const focusNeighborhood = focus ? projectPortableLineageRelationNeighborhood({
+  // Ordinary carried files are not lineage nodes. For an explicit exact text
+  // read only, resolve their bytes from the same verified Workspace provider;
+  // never widen the lineage input or let a plain file substitute for a typed
+  // Process/relationship focus. Exact paths do not accept provider aliases.
+  const ordinaryMember = input.readContent && !input.processTopology && input.depth === undefined &&
+    !focus.endsWith('.trace.md') && !focus.endsWith('.workspace.md')
+    ? exactCarriedMember(inspection.workspaceByteProvider, focus, workspaceFilter) : null;
+  const focusNeighborhood = focus && !ordinaryMember ? projectPortableLineageRelationNeighborhood({
     records: parsed.records.map((record) => ({ ...record, workspaceId: String(record.path || '').split('/')[0] })),
     findings: parsed.findings,
     focus,
@@ -203,17 +210,29 @@ export async function discoverCarrierFrontier(input = {}) {
   let sourceRead = null;
   if (input.readContent) {
     const record = recordsByPath.get(focus);
-    if (!record || !focusNeighborhood || !focusNeighborhood.nodes.some((node) => node.path === focus)) {
+    if (!ordinaryMember && (!record || !focusNeighborhood || !focusNeighborhood.nodes.some((node) => node.path === focus))) {
       return blocked('read-content-focus-unqualified', 'Select an exact qualified member using --focus <workspace/path>.');
     }
-    const content = files.find((file) => file.path === focus)?.content;
-    if (content === undefined) return blocked('read-content-member-unavailable');
-    const bytes = Buffer.from(content, 'utf8');
+    const member = ordinaryMember || exactCarriedMember(inspection.workspaceByteProvider, focus, workspaceFilter);
+    if (!member) return blocked('read-content-member-unavailable');
+    const bytes = Buffer.from(member.data);
     if (bytes.length > MAX_READ_BYTES) return blocked('read-content-too-large', `Exact member is ${bytes.length} bytes; read-content maximum is ${MAX_READ_BYTES} bytes. No truncated text is returned.`);
+    const content = bytes.toString('utf8');
+    if (!Buffer.from(content, 'utf8').equals(bytes) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(content)) {
+      return blocked('read-content-not-lossless-text', 'Exact member is not lossless UTF-8 text without binary control characters. No replacement or partial text is returned.');
+    }
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    if (bytes.length !== member.bytes || sha256 !== member.sha256) return blocked('read-content-member-integrity-mismatch');
     sourceRead = {
-      focusArg: focus, byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+      focusArg: focus, byteLength: bytes.length, sha256,
       content, contentBasis: 'exact-carried-workspace-member-in-qualified-package',
-      authorityBoundary: 'Readable source bytes only, not currentness, process selection, executable instruction, acceptance or permission.'
+      ...(ordinaryMember ? {
+        materialKind: 'ordinary-workspace-member',
+        workspaceId: member.workspaceId, workspaceRelativePath: member.workspaceRelativePath,
+        authorityBoundary: 'Readable exact carried member bytes only, not a lineage node, qualified artifact, currentness, process selection, executable instruction, acceptance or permission.'
+      } : {
+        authorityBoundary: 'Readable source bytes only, not currentness, process selection, executable instruction, acceptance or permission.'
+      })
     };
   }
   let carrierComparison = null;
@@ -342,6 +361,19 @@ export async function discoverCarrierFrontier(input = {}) {
       currentness: result.boundaries.currentness, leaves: result.boundaries.leaves,
       findings: result.boundaries.findings }
   };
+}
+
+// Require a literal Workspace/member coordinate, not a path alias, a
+// basename, a normalization guess, a host file or an external reference.
+function exactCarriedMember(provider, focus, workspaceFilter) {
+  const separator = focus.indexOf('/');
+  if (separator <= 0) return null;
+  const workspaceId = focus.slice(0, separator);
+  const innerPath = focus.slice(separator + 1);
+  if (workspaceFilter && workspaceFilter !== workspaceId) return null;
+  const member = resolveHandoffWorkspaceEntry(provider, workspaceId, innerPath);
+  return member.state === 'qualified' && member.workspaceId === workspaceId &&
+    member.workspaceRelativePath === innerPath ? member : null;
 }
 
 // An exact Role/Handoff focus can distinguish a canonical Current Schema
