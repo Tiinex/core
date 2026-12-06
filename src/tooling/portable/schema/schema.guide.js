@@ -1,6 +1,7 @@
 import { resolveSchemaCapabilities } from '../../../schemas/capability.registry.js';
 import { buildArtifactCreationContract } from '../../../schemas/creation.contracts.js';
 import { schemaRegistry } from '../../../schemas/registry.js';
+import { qualifyBundledSchemaReadableText } from '../../../schemas/schema.source.js';
 import { portableFinding } from '../findings.js';
 import { selectPortableLoadedSchemaMaterial } from '../providers/schema.providers.js';
 import {
@@ -16,7 +17,7 @@ import { projectCreationRuntime } from './runtime.project.js';
 import { findSchemaMaterial } from '../input/portable.input.js';
 
 export const PORTABLE_SCHEMA_GUIDE_SCHEMA_ID = 'tiinex.llm.schema-guide.v1';
-export const PORTABLE_SCHEMA_GUIDE_COMPILER_VERSION = '4';
+export const PORTABLE_SCHEMA_GUIDE_COMPILER_VERSION = '5';
 
 export function buildPortableSchemaGuide(input = {}, options = {}) {
   const schemaId = String(input.schemaId || options.schemaId || '').trim();
@@ -42,7 +43,15 @@ export function buildPortableSchemaGuide(input = {}, options = {}) {
     && schemaMaterial.qualification?.representationIntegrity === 'verified'
   );
   const creationRequested = task === 'create' || task === 'continue';
+  // The composed creation contract already resolves active inherited creation
+  // inputs/sections. Use it only when the guide reads the exact registered
+  // source, never to lend authority to a differing supplied schema snapshot.
+  const exactRegisteredCreation = creationRequested
+    && qualifyBundledSchemaReadableText(module?.schemaSource, markdown).state === 'qualified'
+    && creationContract?.capabilities?.semanticCreationAuthority === 'qualified'
+    ? creationContract.creation : null;
   const requiredSections = compiledContract ? uniqueStrings([
+    ...(exactRegisteredCreation?.requiredSections || []),
     ...compiledContract.validation.requiredSections,
     ...(creationRequested ? compiledContract.creation.requiredSections : [])
   ]) : [];
@@ -61,7 +70,7 @@ export function buildPortableSchemaGuide(input = {}, options = {}) {
       : (Array.isArray(resolution.descriptor?.factory?.creation?.inputBindings) ? resolution.descriptor.factory.creation.inputBindings : []));
   const creationCoveredFields = creationRequested ? creationBoundFieldNames(creationBindings) : new Set();
   const requiredInputs = creationRequested ? creationRequiredInputs([
-    ...(creationContract?.inputs?.required || []),
+    ...(exactRegisteredCreation?.requiredInputs || []),
     ...(compiledContract ? compiledContract.creation.requiredInputs : []),
     ...requiredFields.filter((field) => !creationCoveredFields.has(normalizeKey(field)))
   ], creationBindings) : [];

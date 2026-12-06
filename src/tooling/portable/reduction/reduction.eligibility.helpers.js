@@ -21,6 +21,9 @@ export function assessCandidateIdentity(candidate, records, immutableSources, sn
     const snapshot = snapshots.find((item) => item.qualified && item.repository === candidate.repository && (!candidate.workspace || item.workspace === candidate.workspace));
     if (snapshot?.commit) locator = locatorFromValue({ repository: candidate.repository, commit: snapshot.commit, workspace: candidate.workspace, path: record.path, immutable: true, basis: 'candidate identity plus exact bound snapshot' });
   }
+  if (locator.qualified && ((repository && String(repository).toLowerCase() !== String(locator.repository || '').toLowerCase()) || (workspace && locator.workspace !== workspace))) {
+    locator = Object.freeze({ ...locator, qualified: false, contentQualified: false, state: 'unresolved', blocker: 'candidate-source-identity-mismatch' });
+  }
   if (!repository && locator.qualified) repository = locator.repository;
   if (!workspace && locator.qualified) workspace = locator.workspace;
   const actualDigest = record ? sha256Text(record.markdown || '') : '';
@@ -176,7 +179,13 @@ export function proofSnapshotScopes(candidates, leafProofs) {
   for (const proof of leafProofs) for (const locator of proof.parentSpan?.locators || []) scopes.push(locator);
   return uniqueBy(scopes.filter((item) => item.repository || item.workspace), (item) => `${item.repository}|${item.workspace}|${item.commit}`);
 }
-export function snapshotMatchesScope(snapshot, scope) { return Boolean((scope.repository && snapshot.repository === scope.repository) || (scope.workspace && snapshot.workspace === scope.workspace)); }
+export function snapshotMatchesScope(snapshot, scope) {
+  // Both coordinates constrain the proof if both were declared. A matching
+  // repository alone cannot authenticate a different Workspace (or vice versa).
+  return Boolean((scope.repository || scope.workspace)
+    && (!scope.repository || String(snapshot.repository || '').toLowerCase() === String(scope.repository).toLowerCase())
+    && (!scope.workspace || snapshot.workspace === scope.workspace));
+}
 export function scopeLabel(scope) { return `${scope.repository || '(no-repository)'}${scope.workspace ? `/${scope.workspace}` : ''}${scope.commit ? `@${scope.commit}` : ''}`; }
 
 export function normalizeCandidateSet(value) {

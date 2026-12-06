@@ -133,3 +133,18 @@ test('portable Evidence plan reports a missing nested Evidence Role exactly at i
   assert.equal(result.plan.readyToDraft, false);
   assert.deepEqual(result.plan.missingInputs, ['Supported Claim Or Question.Evidence Role']);
 });
+
+test('Feedback guide and plan include exact inherited Signal sections without inventing fields', async () => {
+  const files = await Promise.all(['tiinex.root.v1.schema.md','core/signal/tiinex.signal.v1.schema.md','core/feedback/tiinex.feedback.v1.schema.md'].map(async name => ({path: `.topics/.schemas/${name}`, content: await readFile(path.join(nativeRoot,'.topics/.schemas',name),'utf8'), sourceMode:'node-local'})));
+  const values = {Summary:'Report bounded feedback','Feedback Target':'Tooling','Feedback Received':'Observed a failure',Disposition:'Investigate',Limits:'One exact test'};
+  const result = planPortableArtifact({files,schemaId:'tiinex.feedback.v1',task:'create',values});
+  for(const name of ['Observed Signal','Source','Interpretation']) {
+    assert.ok(result.guide.requiredStructure.includes(name),name);
+    assert.ok(result.guide.requiredInputs.includes(name),name);
+    assert.ok(result.plan.missingInputs.includes(name),name);
+    values[name]='Bounded observation';
+  }
+  assert.equal(result.plan.readyToDraft,false);
+  const complete=planPortableArtifact({files,schemaId:'tiinex.feedback.v1',task:'create',values});
+  assert.equal(complete.plan.readyToDraft,true,JSON.stringify(complete.plan));
+});

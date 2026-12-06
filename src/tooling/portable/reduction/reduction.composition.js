@@ -1,4 +1,5 @@
 import { portableFinding } from '../findings.js';
+import { qualifyReductionSourceContext } from './reduction.sourceContext.js';
 import {
   PORTABLE_REDUCTION_COMPOSITION_SCHEMA_ID,
   identity,
@@ -8,12 +9,14 @@ import {
   markdownLinks,
   normalizePath,
   qualifyRecord,
+  qualifyReductionGitSourceBinding,
   isReductionFamilySchemaId,
   qualifyReductionFamilyRecord,
   resolveUniqueRecord,
   safeCode,
   sectionText,
   sha256Text,
+  sameImmutableLocatorIdentity,
   stableJson
 } from './reduction.shared.js';
 
@@ -115,14 +118,26 @@ export function projectReductionComposition(input = {}, material = {}) {
     const references = sourceReferencesFor(record, sourceReferences);
     for (const reference of references) {
       const targetPath = normalizePath(reference.path || linkPath(reference.target || ''));
-      const resolution = resolveUniqueRecord(records, targetPath);
+      // New grouped Git sources retain their full declaration. A relative path
+      // or same basename in another Workspace is not recovery evidence.
+      if (reference.groupedGit && reference.qualification !== 'qualified') {
+        missingEvidence.push(issue('source-context-unqualified', `${recordPath} -> ${reference.target}`));
+        continue;
+      }
+      const candidates = reference.gitSource ? records.filter(item => {
+        const source = reference.gitSource;
+        return item.path === source.path || item.path === `${source.workspace}/${source.path}`;
+      }) : null;
+      const resolution = candidates ? { state: candidates.length > 1 ? 'ambiguous' : candidates.length ? 'exact' : 'missing', record: candidates.length === 1 ? candidates[0] : null } : resolveUniqueRecord(records, targetPath);
       if (resolution.state === 'ambiguous') { ambiguities.push(issue('immediate-source-ambiguous', `${recordPath} -> ${targetPath}`)); continue; }
       if (!resolution.record) {
         const locator = locatorFromValue(reference.target || reference.locator || reference);
         if (!locator.qualified) { missingEvidence.push(issue('immediate-source-missing', `${recordPath} -> ${targetPath || reference.target || '(empty)'}`)); continue; }
-        const externalPath = normalizePath(locator.path);
+        // An external URL is a navigation address, not verified source bytes.
+        const externalPath = reference.gitSource ? locator.permalink : normalizePath(locator.path);
         putExternalNode(externalPath, locator, reference);
-        hops.push(hop(recordPath, externalPath, reference, 'material', 'qualified-external-immutable'));
+        if (reference.gitSource) missingEvidence.push(issue('source-immutable-content-unverified', locator.permalink));
+        hops.push(hop(recordPath, externalPath, reference, 'material', reference.gitSource ? 'unresolved' : 'qualified-external-immutable'));
         continue;
       }
       const source = resolution.record;
@@ -132,6 +147,14 @@ export function projectReductionComposition(input = {}, material = {}) {
       const isReduction = isReductionFamilySchemaId(source.schemaId || '');
       const qualificationResult = isReduction ? qualifyReductionFamilyRecord(source, records) : qualifyRecord(source);
       const locator = locatorForRecord(source, immutableSources);
+      if (reference.gitSource) {
+        const binding = qualifyReductionGitSourceBinding(reference.gitSource, locator, source);
+        if (!binding.qualified) { missingEvidence.push(issue(binding.reason, `${recordPath} -> ${reference.target}`)); continue; }
+        const prior = nodes.get(sourcePath);
+        if (prior && (!sameImmutableLocatorIdentity(prior.recovery, locator) || prior.recovery?.workspace !== locator.workspace)) {
+          ambiguities.push(issue('source-identity-collision', `${recordPath} -> ${sourcePath}`)); continue;
+        }
+      }
       const sourceLoss = isReduction ? lossProjectionFor(source, lossFacts) : null;
       putNode(source, isReduction ? 'reduction' : 'material', qualificationResult, locator, sourceLoss);
       hops.push(hop(recordPath, sourcePath, reference, isReduction ? 'reduction' : 'material', qualificationResult.qualified ? 'qualified' : 'unresolved'));
@@ -159,15 +182,24 @@ export function projectReductionComposition(input = {}, material = {}) {
   }
   function putExternalNode(externalPath, locator, reference) {
     if (nodes.has(externalPath)) return;
-    nodes.set(externalPath, Object.freeze({ id: externalPath, path: externalPath, title: reference.label || externalPath, schemaId: '', kind: 'material', digest: locator.digest || '', qualification: Object.freeze({ state: 'qualified', qualified: true, reasons: Object.freeze([]) }), recovery: locator, carryForward: '', lossAndUncertainty: null }));
+    nodes.set(externalPath, Object.freeze({ id: externalPath, path: externalPath, title: reference.label || externalPath, schemaId: '', kind: 'material', digest: locator.digest || '', qualification: Object.freeze({ state: reference.gitSource ? 'unresolved' : 'qualified', qualified: !reference.gitSource, reasons: Object.freeze(reference.gitSource ? ['source-immutable-content-unverified'] : []) }), recovery: locator, carryForward: '', lossAndUncertainty: null }));
   }
 }
 
 function sourceReferencesFor(record = {}, explicit = []) {
   const recordPath = normalizePath(record.path || '');
   const supplied = explicit.filter((item) => sameKey(item.from || item.reduction || item.currentReduction || '', recordPath));
-  const fromMarkdown = markdownLinks(sectionText(record.markdown || '', 'Source Context')).map((link) => Object.freeze({ ...link, from: recordPath, qualification: 'qualified', basis: 'explicit-qualified-reduction-source-context-link' }));
-  const merged = [...supplied, ...fromMarkdown];
+  const context = qualifyReductionSourceContext(record.markdown || '');
+  const declaredGit = new Map(context.gitSources.map(source => [source.permalink, source]));
+  const groupedGitTargets = new Set(context.gitTargets);
+  const fromMarkdown = markdownLinks(sectionText(record.markdown || '', 'Source Context')).map((link) => {
+    const gitSource = declaredGit.get(link.target);
+    const groupedGit = groupedGitTargets.has(link.target);
+    return Object.freeze({ ...link, from: recordPath, qualification: groupedGit && (!gitSource || !context.qualified) ? 'unresolved' : 'qualified', basis: 'explicit-qualified-reduction-source-context-link', groupedGit, ...(gitSource ? { gitSource } : {}) });
+  });
+  // Preserve the declaration's grouping and digest even when an explicit
+  // reference to the same target was supplied. No caller path hint can replace it.
+  const merged = [...fromMarkdown.filter(item => item.groupedGit), ...supplied.filter(item => !groupedGitTargets.has(item.target)), ...fromMarkdown.filter(item => !item.groupedGit)];
   const seen = new Set();
   return merged.filter((item) => {
     const key = `${normalizePath(item.path || linkPath(item.target || ''))}|${String(item.target || '')}`;

@@ -1004,6 +1004,10 @@ export function locateFindingLine(finding = {}, markdown = '') {
   const explicitLine = Number(params.line || 0);
   if (Number.isInteger(explicitLine) && explicitLine > 0) return locatedLine(lines, explicitLine - 1, 'deterministic', 'explicit-resolution-line');
 
+  if (code === 'portable.contract.authority.target-schema.unresolved' || code === 'portable.contract.naming.target-schema.unresolved') {
+    return freeze({ state: 'unresolved', line: null, sourceRange: null, basis: 'target-authority-declaration-location-unavailable' });
+  }
+
   const field = String(params.field || '').trim();
   const section = String(params.section || '').trim();
   const heading = String(params.heading || '').replace(/^#{1,6}\s+/, '').trim();

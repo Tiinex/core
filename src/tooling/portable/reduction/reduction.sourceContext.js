@@ -1,8 +1,25 @@
 // Authoring-time surface validation. Does NOT reclassify historic Reduction records,
 // establish source publication, or authorize destructive Reduction.
 const WORKSPACE = /^- ([a-z][a-z0-9-]*)$/;
-const GIT_SOURCE = /^  - \[([^\]]+)\]\(https:\/\/github\.com\/Tiinex\/([a-z0-9-]+)\/blob\/([0-9a-f]{40})\/(\.topics\/[^\s)#]+)\)$/;
-const REPOSITORY_WORKSPACE = Object.freeze({ 'extension-vscode': 'vscode' });
+const GIT_SOURCE = /^  - \[([^\]]+)\]\((https:\/\/github\.com\/[^\s)]+)\)$/;
+// The sole historical alias is an exact repository identity, not a slug alias
+// for every owner. Ordinary grouping is a syntax convention only.
+const REPOSITORY_WORKSPACE = Object.freeze({ 'tiinex/extension-vscode': 'vscode' });
+const GIT_BLOB = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9_.-]+)\/blob\/([0-9a-f]{40})\/(\.topics\/[^\s)#?%\\]+)$/;
+
+export function parseReductionGitPermalink(value = '') {
+  const match = String(value).match(GIT_BLOB);
+  if (!match) return null;
+  const [, owner, repo, commit, sourcePath] = match;
+  if (repo === '.' || repo === '..' || sourcePath.split('/').some(part => !part || part === '.' || part === '..' || /[\x00-\x1f\x7f]/.test(part))) return null;
+  const repository = `${owner}/${repo}`;
+  return Object.freeze({ repository, commit, path: sourcePath, permalink: String(value) });
+}
+
+function conventionalWorkspace(repository) {
+  const key = repository.toLowerCase();
+  return Object.hasOwn(REPOSITORY_WORKSPACE, key) ? REPOSITORY_WORKSPACE[key] : key.split('/')[1];
+}
 const CARRIER_SOURCE = /^  - Source: `([^`\s]+\.handoff-package\.zip)::([a-z][a-z0-9-]*)::(\.topics\/[^`\s]+)`$/;
 const RUNTIME_SOURCE = /^  - Source: `runtime::([a-zA-Z0-9_.:/-]+)`$/;
 const C14N = /^    - sha256-base64url-c14n-v2: `([A-Za-z0-9_-]{43})`$/;
@@ -12,11 +29,13 @@ export function qualifyReductionSourceContext(markdown = '') {
   const lines = String(markdown).replace(/\r\n?/g, '\n').split('\n');
   const indices = lines.flatMap((line, index) => line === '## Source Context' ? [index] : []);
   const findings = [];
-  if (indices.length !== 1) return Object.freeze({ qualified: false, findings: Object.freeze(['source-context-heading-not-unique']), sourceCount: 0 });
+  if (indices.length !== 1) return Object.freeze({ qualified: false, findings: Object.freeze(['source-context-heading-not-unique']), sourceCount: 0, gitSources: Object.freeze([]), gitTargets: Object.freeze([]) });
   const start = indices[0] + 1;
   let end = lines.length;
   for (let i = start; i < lines.length; i++) if (/^#{1,2} /.test(lines[i]) || lines[i] === '---') { end = i; break; }
   let group = ''; let pending = null; let count = 0;
+  const gitSources = [];
+  const gitTargets = new Set();
   for (let i = start; i < end; i++) {
     const value = lines[i];
     if (!value.trim()) continue;
@@ -27,11 +46,17 @@ export function qualifyReductionSourceContext(markdown = '') {
     }
     const git = value.match(GIT_SOURCE);
     if (git) {
+      if (gitTargets.has(git[2])) findings.push(`line-${i + 1}-duplicate-git-source`);
+      gitTargets.add(git[2]);
+    }
+    const locator = git ? parseReductionGitPermalink(git[2]) : null;
+    if (locator) {
       if (pending) findings.push(`source-${pending.line}-missing-integrity`);
-      const [, label, repo, , sourcePath] = git;
-      if (!group || group === 'carrier-only' || group === 'runtime' || group !== (REPOSITORY_WORKSPACE[repo] || repo)) findings.push(`line-${i + 1}-workspace-mismatch`);
+      const [, label] = git;
+      const sourcePath = locator.path;
+      if (!group || group === 'carrier-only' || group === 'runtime' || group !== conventionalWorkspace(locator.repository)) findings.push(`line-${i + 1}-workspace-mismatch`);
       if (label !== sourcePath.split('/').pop()) findings.push(`line-${i + 1}-label-path-mismatch`);
-      pending = { line: i + 1, kind: sourcePath.endsWith('.trace.md') || sourcePath.endsWith('.schema.md') ? 'trace' : 'binary' };
+      pending = { line: i + 1, kind: sourcePath.endsWith('.trace.md') || sourcePath.endsWith('.schema.md') ? 'trace' : 'binary', git: { ...locator, label, workspace: group } };
       count++; continue;
     }
     const carrier = value.match(CARRIER_SOURCE);
@@ -56,11 +81,12 @@ export function qualifyReductionSourceContext(markdown = '') {
       if (pending.kind === 'binary' && !raw) findings.push(`line-${i + 1}-binary-requires-sha256`);
       if (pending.kind === 'carrier' && !raw) findings.push(`line-${i + 1}-carrier-requires-raw-sha256`);
       if (pending.kind === 'runtime' && !raw) findings.push(`line-${i + 1}-runtime-requires-raw-sha256`);
+      if (pending.git) gitSources.push(Object.freeze({ ...pending.git, integrity: Object.freeze({ method: c14n ? 'sha256-base64url-c14n-v2' : 'sha256', value: (c14n || raw)[1] }) }));
       pending = null; continue;
     }
     findings.push(`line-${i + 1}-unrecognized-source`);
   }
   if (pending) findings.push(`source-${pending.line}-missing-integrity`);
   if (count === 0) findings.push('no-qualified-locators');
-  return Object.freeze({ qualified: findings.length === 0, findings: Object.freeze(findings), sourceCount: count, boundary: 'Syntax validation only: does not fetch or re-hash published or carrier-only material, decide retention, validate semantic Source ownership, or authorize deletion.' });
+  return Object.freeze({ qualified: findings.length === 0, findings: Object.freeze(findings), sourceCount: count, gitSources: Object.freeze(gitSources), gitTargets: Object.freeze([...gitTargets]), boundary: 'Syntax validation only: does not fetch or re-hash published or carrier-only material, decide retention, validate semantic Source ownership, or authorize deletion.' });
 }

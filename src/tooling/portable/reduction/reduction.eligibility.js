@@ -1,5 +1,6 @@
 import { resolveLineage } from '../../../lineage/lineage.resolve.js';
 import { portableFinding } from '../findings.js';
+import { qualifyReductionSourceContext } from './reduction.sourceContext.js';
 import {
   PORTABLE_REDUCTION_DESTRUCTIVE_CONTRACT,
   PORTABLE_REDUCTION_DESTRUCTIVE_ELIGIBILITY_SCHEMA_ID,
@@ -7,6 +8,9 @@ import {
   normalizePath,
   parseReductionEntries,
   qualifyReductionRecord,
+  qualifyReductionGitSourceBinding,
+  sameImmutableLocatorIdentity,
+  locatorFromValue,
   resolveUniqueRecord,
   safeCode,
   samePath,
@@ -43,6 +47,7 @@ export function projectReductionDestructiveEligibility(input = {}, material = {}
   const reductionQualification = reductionRecord ? qualifyReductionRecord(reductionRecord, records) : null;
   const reductionDigest = reductionRecord ? sha256Text(reductionRecord.markdown || '') : '';
   const entries = reductionRecord ? parseReductionEntries(reductionRecord.markdown || '') : Object.freeze([]);
+  const sourceContext = reductionRecord ? qualifyReductionSourceContext(reductionRecord.markdown || '') : null;
   const graph = parentGraph(records, lineage, parentProofs);
   const candidates = rawCandidates.map((candidate) => assessCandidateIdentity(candidate, records, immutableSources, snapshots));
   const disappearing = candidates.filter((candidate) => DESTRUCTIVE_ACTIONS.has(candidate.action));
@@ -59,6 +64,7 @@ export function projectReductionDestructiveEligibility(input = {}, material = {}
     if (candidate.identityState === 'ambiguous') ambiguities.push(issue('candidate-path-ambiguous', candidate.path));
     else if (candidate.identityState === 'missing' && candidate.classification.kind === 'semantic') missingEvidence.push(issue('candidate-semantic-material-missing', candidate.path));
     if (candidate.classification.state !== 'qualified') ambiguities.push(issue('candidate-classification-unresolved', candidate.path));
+    if (candidate.immutableLocator?.blocker === 'candidate-source-identity-mismatch') blockers.push(issue('candidate-source-identity-mismatch', candidate.path));
     if (candidate.preimage.state === 'mismatch') blockers.push(issue('candidate-preimage-mismatch', candidate.path));
     if (candidate.preimage.state === 'unresolved') missingEvidence.push(issue('candidate-preimage-unresolved', candidate.path));
     if (candidate.classification.kind === 'fixture' && DESTRUCTIVE_ACTIONS.has(candidate.action) && !fixtureRetired(candidate, input.fixtureRetirements || [])) blockers.push(issue('fixture-required-deletion', candidate.path));
@@ -81,6 +87,18 @@ export function projectReductionDestructiveEligibility(input = {}, material = {}
       if (!entry.collapseToPath) blockers.push(issue('historical-closure-endpoint-required', leafPath));
       const leafLocator = immutableLocatorForLeaf(leafRecord, entry, sourceLocators);
       if (!leafLocator.qualified) missingEvidence.push(issue('immutable-leaf-source-unresolved', leafPath));
+      // A grouped Source Context declaration for this exact leaf is an
+      // additional claimed identity/integrity witness, never a substitute
+      // for independent immutable proof. Contradictions must not qualify.
+      const declarations = (sourceContext?.gitSources || []).filter(source => leafPath === source.path || leafPath === `${source.workspace}/${source.path}`);
+      if (declarations.length) {
+        const matched = declarations.filter(source => sameImmutableLocatorIdentity(locatorFromValue(source.permalink), leafLocator) && source.workspace === leafLocator.workspace);
+        if (!sourceContext.qualified || matched.length !== 1) missingEvidence.push(issue('leaf-source-context-identity-unresolved', leafPath));
+        else {
+          const binding = qualifyReductionGitSourceBinding(matched[0], leafLocator, leafRecord);
+          if (!binding.qualified) missingEvidence.push(issue(binding.reason, leafPath));
+        }
+      }
       const proof = proveParentClosure({ leaf: leafRecord, boundaryPath: entry.collapseToPath, graph, disappearingPaths: semanticDisappearingPaths, records, sourceLocators, endpointProofs, snapshots });
       leafProofs.push(Object.freeze({
         leaf: identity(leafRecord),

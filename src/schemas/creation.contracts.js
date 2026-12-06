@@ -1,3 +1,4 @@
+import { registeredContractResolvers } from './contract.authority.js';
 import { qualifySectionScopedRepeatedCreationInputs } from './creation.repeatedFields.js';
 import { parseArtifactMarkdown } from '../artifacts/artifact.parse.js';
 import { runtimeRootValidate } from './root.runtime.js';
@@ -407,7 +408,7 @@ function validatePortableRootTargetCreationResult(markdown = '', contract = {}, 
   const findings = [];
   if (!validationContract) return [error('creation.portable-contract.unavailable', `Portable Root + ${targetSchemaId || 'target'} structural validation projection is unavailable.`)];
   try {
-    const result = validatePortableContractInstance({ markdown, compiledContract: validationContract });
+    const result = validatePortableContractInstance({ markdown, compiledContract: validationContract, resolvers: registeredContractResolvers() });
     for (const item of result.findings || []) {
       if (item?.severity === 'error') findings.push(error(`creation.portable-contract.${item.code || 'invalid'}`, item.message || 'Portable contract validation failed.'));
       else if (item?.severity === 'warning') findings.push(warning(`creation.portable-contract.${item.code || 'warning'}`, item.message || 'Portable contract validation is degraded.'));

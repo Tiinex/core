@@ -66,7 +66,7 @@ export function parseNamedDeclarationSection(markdown = '', heading = '', declar
     if (fenced || !rawLine.trim()) continue;
     const first = rawLine.match(/^-\s+(.+?)\s*$/);
     if (first) {
-      current = { name: first[1].trim(), fields: {}, fieldOrder: [], raw: [rawLine], startLine: line, endLine: line };
+      current = { name: first[1].trim(), fields: {}, fieldOrder: [], fieldLines: {}, raw: [rawLine], startLine: line, endLine: line };
       entries.push(current);
       continue;
     }
@@ -77,9 +77,11 @@ export function parseNamedDeclarationSection(markdown = '', heading = '', declar
       current.raw.push(rawLine);
       current.endLine = line;
       if (Object.prototype.hasOwnProperty.call(current.fields, field)) {
+        delete current.fieldLines[field];
         findings.push(Object.freeze({ code: 'portable.contract.declaration.field.duplicate', entry: current.name, field }));
       } else {
         current.fields[field] = value;
+        current.fieldLines[field] = line;
         current.fieldOrder.push(field);
       }
       continue;
@@ -94,7 +96,7 @@ export function parseNamedDeclarationSection(markdown = '', heading = '', declar
     fields: Object.freeze({ ...entry.fields }),
     fieldOrder: Object.freeze([...entry.fieldOrder]),
     raw: Object.freeze([...entry.raw]),
-    source: Object.freeze({ line: entry.startLine, endLine: entry.endLine })
+    source: Object.freeze({ line: entry.startLine, endLine: entry.endLine, fieldLines: Object.freeze({ ...entry.fieldLines }) })
   }));
   return Object.freeze({ heading, present: true, entries: Object.freeze(frozen), findings: Object.freeze(findings) });
 }

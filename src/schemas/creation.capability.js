@@ -1,3 +1,4 @@
+import { registeredContractResolvers } from './contract.authority.js';
 import { qualifySectionScopedRepeatedCreationInputs } from './creation.repeatedFields.js';
 import { genericArtifactCreationImplementation } from './creation.renderer.js';
 import { parseArtifactMarkdown } from '../artifacts/artifact.parse.js';
@@ -230,7 +231,7 @@ function qualifyOrdinaryCreationExecutionResult(module = {}, authority = {}, con
   if (!portableValidationContract) portableFindings.push('Portable Root + target structural validation projection is unavailable.');
   else {
     try {
-      exactValidation = validatePortableContractInstance({ markdown, compiledContract: portableValidationContract });
+      exactValidation = validatePortableContractInstance({ markdown, compiledContract: portableValidationContract, resolvers: registeredContractResolvers() });
       if (exactValidation.status !== 'valid') {
         portableFindings.push(`Portable Root + target structural validation is ${exactValidation.status}.`);
         for (const finding of exactValidation.findings || []) if (finding?.severity === 'error') portableFindings.push(String(finding?.message || finding?.code || 'portable-contract-validation-error'));

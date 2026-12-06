@@ -3,6 +3,8 @@ import path from 'node:path';
 import { auditPortableRecord } from '../audit/audit.capability.js';
 import { isDiscoveryWorkLeafEligible } from '../../../workspaces/workspace.materialRole.js';
 import { schemaIdIsOrDescendsFrom } from '../../../schemas/resolver.js';
+import { verifyC14nV2TargetSelfDigest } from '../../../integrity/integrity.c14nV2.js';
+import { parseReductionGitPermalink } from './reduction.sourceContext.js';
 
 export const PORTABLE_REDUCTION_PREFLIGHT_SCHEMA_ID = 'tiinex.portable.reduction-preflight.v1';
 export const PORTABLE_REDUCTION_COMPOSITION_SCHEMA_ID = 'tiinex.portable.reduction-composition.v1';
@@ -190,9 +192,31 @@ export function locatorVerifiesRecord(locator = {}, record = {}) {
 
 export function sameImmutableLocatorIdentity(left = {}, right = {}) {
   return Boolean(left?.qualified && right?.qualified
-    && String(left.repository || '') === String(right.repository || '')
+    && String(left.repository || '').toLowerCase() === String(right.repository || '').toLowerCase()
     && String(left.commit || '').toLowerCase() === String(right.commit || '').toLowerCase()
-    && samePath(left.path || '', right.path || ''));
+    && String(left.path || '') === String(right.path || ''));
+}
+
+// A syntactically valid Source Context is not a repository-to-Workspace
+// identity proof. Recovery of a maintained grouped Git source requires an
+// independently qualified locator with the SAME owner/repo, commit, member
+// path and Workspace, as well as both raw-byte and declared self evidence.
+export function qualifyReductionGitSourceBinding(source, locator, record) {
+  const failure = (reason) => Object.freeze({ qualified: false, reason });
+  const address = locatorFromValue(source?.permalink || '');
+  if (!parseReductionGitPermalink(source?.permalink || '') || !sameImmutableLocatorIdentity(address, locator)) return failure('source-immutable-identity-mismatch');
+  if (locator.permalink && (!parseReductionGitPermalink(locator.permalink) || !sameImmutableLocatorIdentity(address, locatorFromValue(locator.permalink)))) return failure('source-proof-permalink-mismatch');
+  if (!source.workspace || locator.workspace !== source.workspace) return failure('source-workspace-binding-unresolved');
+  const recordPath = String(record?.path || '');
+  if (recordPath !== source.path && recordPath !== `${source.workspace}/${source.path}`) return failure('source-record-path-mismatch');
+  const receipt = record?.source || {};
+  if (receipt.receiptQualification === 'accepted-host-repository-read' && receipt.provenanceQualification === 'accepted-host-repository-pinned' && !sameImmutableLocatorIdentity(address, locatorFromValue(receipt))) return failure('source-record-provenance-mismatch');
+  if (!locatorVerifiesRecord(locator, record)) return failure('source-immutable-content-unverified');
+  const declared = source.integrity || {};
+  const matches = declared.method === 'sha256-base64url-c14n-v2'
+    ? verifyC14nV2TargetSelfDigest({ value: declared.value, targetMarkdown: record.markdown }).state === 'verified'
+    : declared.method === 'sha256' && declared.value === sha256Text(record.markdown);
+  return matches ? Object.freeze({ qualified: true, reason: '' }) : failure('source-declared-integrity-mismatch');
 }
 
 export function locatorForRecord(record = {}, supplied = []) {

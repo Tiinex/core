@@ -37,7 +37,7 @@ test('minimal legitimate zero-role Transition Definition materializes as exact s
 test('unresolved complex Transition stays sealed and readable but fails closed at exact creation qualification',()=>{
  const values=base();
  values['Input Roles']=list('Topic',{Meaning:'An existing Topic to study.','Minimum Count':'1','Maximum Count':'1','Target Kind':'artifact'});
- values['Output Roles']=list('Evidence',{Meaning:'Created evidence record.','Minimum Count':'1','Maximum Count':'1','Target Kind':'artifact','Schema Constraint':'tiinex.evidence.v1'});
+ values['Output Roles']=list('Evidence',{Meaning:'Created evidence record.','Minimum Count':'1','Maximum Count':'1','Target Kind':'artifact','Schema Constraint':'tiinex.unknown-example.v1','Generation Binding':'target-schema'});
  values['Lifecycle And Continuity Effects']={'Lifecycle Effects':list('Create Evidence',{'Target Binding':'Evidence',Effect:'create-new','Required Materialization Operation':'create','Logical Continuity':'new-subject'}),'Parent Effects':list('Parent from Topic',{'Output Binding':'Evidence',Effect:'set','Parent Binding':'Topic'})};
  values['Relation Effects']='none';
  values['Placement Intent']={'Destination Bindings':list('Workspace Topic Root',{Meaning:'Location chosen by the operator.','Required':'yes'}),'Output Placements':list('Evidence Destination',{'Output Binding':'Evidence','Placement Intent':'new-materialization','Destination Binding':'Workspace Topic Root'})};

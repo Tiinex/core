@@ -1,3 +1,4 @@
+import { registeredContractResolvers } from '../schemas/contract.authority.js';
 import { parseArtifactMarkdown } from '../artifacts/artifact.parse.js';
 import { normalizeArtifact } from '../artifacts/artifact.normalize.js';
 import { resolveSchemaModule } from '../schemas/resolver.js';
@@ -189,7 +190,7 @@ function runMachineContractValidation({ markdown = '', schemaId = '', resolution
     });
   }
   try {
-    const result = validatePortableContractInstance({ markdown, compiledContract });
+    const result = validatePortableContractInstance({ markdown, compiledContract, resolvers: registeredContractResolvers() });
     return Object.freeze({
       available: true,
       state: String(result.status || 'unresolved'),
