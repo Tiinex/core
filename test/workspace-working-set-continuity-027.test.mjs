@@ -21,6 +21,12 @@ test('027 blank bootstrap preserves early disposable scratch without pretending 
  assert.equal(out.capabilities,null);
  assert.equal(out.sessionScratch.carriedWorkspaceContinuity.preferred,'prepare-disposable-local-scratch');
  assert.match(out.sessionScratch.firstCheckpoint,/--new-root/);
+ assert.match(out.sessionScratch.firstCheckpoint,/--workspace-id <qualified-workspace-id> --workspace-target/);
+ assert.match(out.sessionScratch.recommendation,/initialize the meaningful owning Workspace directly/);
+ assert.match(out.sessionScratch.carriedWorkspaceContinuity.destinationDecision,/generic scratch identity is provisional/);
+ assert.match(out.nextAction.beforeInitialization,/Qualify the selected Entry/);
+ assert.match(out.nextAction.beforeInitialization,/not a required first mutation/);
+ assert.equal(out.nextAction.groundingNavigation,'groundingNavigation');
 });
 test('027 manufacture receipt inventories exact parent workspace disappearance and distinguishes revisions',()=>{
  const receipt=summarizeHandoffManufactureCliOutput({
@@ -50,4 +56,13 @@ test('027 pointerless Start distinguishes scratch from carried workspace and for
  assert.match(start,/new durable Workspace only for a distinct purpose/);
  assert.match(start,/do not silently emit partial Workspace subsets/);
  assert.doesNotMatch(renderHandoffPackageV1Start({carrierMode:'handoff',createdAt:'2026-10-17 03:00:00',bootstrapArtifactPath:'001-2-bootstrap.trace.md',bootstrapArchivePath:'001-2-bootstrap.zip'}),/new durable Workspace only for a distinct purpose/);
+});
+
+test('bootstrap Start preserves optional early checkpointing without making provisional scratch a durable domain',()=>{
+ const start=renderHandoffPackageV1Start({carrierMode:'bootstrap',createdAt:'2026-10-17 03:00:00',bootstrapArtifactPath:'001-2-bootstrap.trace.md',bootstrapArchivePath:'001-2-bootstrap.zip'});
+ assert.match(start,/initialize that owning Workspace directly/);
+ assert.match(start,/Before the first durable authoring\/checkpoint, review/);
+ assert.match(start,/Before extraction or execution, verify the declared bootstrap payload size and SHA-256/);
+ assert.match(start,/--workspace-id <qualified-workspace-id> --workspace-target <workspace-entrypoint-relative-path>/);
+ assert.doesNotMatch(start,/Immediately after a ready bootstrap-only orientation.*normally initialize/);
 });

@@ -30,7 +30,10 @@ test('roleless thin and bootstrap-only Start do not invent a source Workspace or
   const empty=orient([]);
   assert.equal(empty.status,'ready');
   assert.equal(empty.groundingBaseline,null);
-  assert.equal(empty.groundingNavigation,null);
+  assert.equal(empty.groundingNavigation.reusableCatalog.command,'catalog');
+  assert.equal(empty.groundingNavigation.readExactRuntimeContent.command,'read-content');
+  assert.equal(empty.groundingNavigation.readExactSource,undefined);
+  assert.equal(empty.groundingNavigation.entryInventory,undefined);
   assert.equal(empty.authority,null);
 });
 

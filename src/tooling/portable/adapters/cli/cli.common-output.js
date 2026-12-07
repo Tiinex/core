@@ -11,7 +11,7 @@ export function projectCommonCliDefaultOutput(result = {}, parsed = {}, runtime 
     // advisory discovery route visible in the compact orientation projection.
     if (parsed?.command === 'orient-handoff-package') {
       const compact = projectOrientDefault(result, { ...parsed, flags: { ...parsed.flags, full: false } }, runtime);
-      return compact.groundingBaseline ? Object.freeze({ ...result, groundingBaseline: compact.groundingBaseline, exploreDiscovery: compact.exploreDiscovery, groundingNavigation: compact.groundingNavigation }) : result;
+      return compact.groundingNavigation ? Object.freeze({ ...result, groundingBaseline: compact.groundingBaseline, exploreDiscovery: compact.exploreDiscovery, groundingNavigation: compact.groundingNavigation, ...(compact.sessionScratch ? { sessionScratch: compact.sessionScratch } : {}) }) : result;
     }
     return result;
   }
@@ -97,16 +97,26 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
   }) : null;
   // Existing Tooling path, not a new selection protocol: make the relevant
   // qualified next reads directly executable in the orientation receipt.
-  const groundingNavigation = result.status === 'ready' && workspaces.length ? Object.freeze({
-    taskInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'task', '--brief']),
-    entryInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'entry', '--brief']),
-    processInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'process', '--brief']),
-    transitionDefinitionInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'transition-definition', '--brief']),
-    processTopology: `discover-carrier-frontier ${packageArg} --focus <exact-qualified-workspace/process-root-path> --process-topology --brief`,
-    processContextReference: `discover-carrier-frontier ${packageArg} --focus <exact-qualified-process-root> --process-topology --context-source <exact-qualified-owning-context> --brief`,
-    processTopologyBoundary: 'Use an exact qualified Process root from inventory. Parent edges describe continuity; typed Transitions and explicit Relations do not by themselves select or execute a Process.',
-    roleInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'role', '--brief']),
-    readExactSource: `discover-carrier-frontier ${packageArg} --focus <qualified-workspace/path> --read-content --brief`,
+  const groundingNavigation = result.status === 'ready' && (workspaces.length || readyRouteLess) ? Object.freeze({
+    reusableCatalog: projectPortableCliOperation(runtime, 'catalog', ['--brief', '--json']),
+    reusableCatalogSearch: projectPortableCliOperation(runtime, 'catalog', ['--brief', '--json', '--query', '<term>']),
+    readExactRuntimeContent: projectPortableCliOperation(runtime, 'read-content', ['--source', '<source-id>', '--path', '<artifact-or-source-path>']),
+    scaffoldPlan: projectPortableCliOperation(runtime, 'plan-scaffold', ['--root', '<explicit-local-workspace-root>', '--handles', '<comma-separated-exact-handles>']),
+    reusableContentBoundary: 'Carried inventory and selected runtime content are distinct. A bootstrap-only carrier or blank carried Workspace may still have reusable Entries, Process roots and Scaffolds available in the runtime. Discover proportionately and read exact relevant material; do not treat catalog presence as applicability or currentness.',
+    ...(workspaces.length ? {
+      artifactInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--brief']),
+      memberInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'members', '--workspace', '<id>', '--brief']),
+      memberInventoryBoundary: 'Schema-typed inventory and ordinary carried members are separate. When asked for existing material or a previously produced deliverable, inspect relevant inventory and ordinary member paths before deciding to recreate it; exact read and assess fit/currentness. A path filter is not full-text search or evidence of global absence.',
+      taskInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'task', '--brief']),
+      entryInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'entry', '--brief']),
+      processInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'process', '--brief']),
+      transitionDefinitionInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'transition-definition', '--brief']),
+      processTopology: `discover-carrier-frontier ${packageArg} --focus <exact-qualified-workspace/process-root-path> --process-topology --brief`,
+      processContextReference: `discover-carrier-frontier ${packageArg} --focus <exact-qualified-process-root> --process-topology --context-source <exact-qualified-owning-context> --brief`,
+      processTopologyBoundary: 'Use an exact qualified Process root from inventory. Parent edges describe continuity; typed Transitions and explicit Relations do not by themselves select or execute a Process.',
+      roleInventory: projectPortableCliOperation(runtime, 'discover-carrier-frontier', [packageArg, '--view', 'inventory', '--kind', 'role', '--brief']),
+      readExactSource: `discover-carrier-frontier ${packageArg} --focus <qualified-workspace/path> --read-content --brief`,
+    } : {}),
     selectionBoundary: 'Inventory is qualified read-only material navigation, not applicability, currentness, assigned Role, Process activation, or work authority. Choose qualified Entry from actual user intent.'
   }) : null;
   const nextAction = routedGround ? Object.freeze({
@@ -128,7 +138,9 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
       boundary: 'Pointerless Workspace carriage creates no recipient/work authority. Qualified workspaces retain their own ownership and source bindings; an independent local scratch does not write to them.'
     }) : sessionScratch ? Object.freeze({
       ...sessionScratch,
-      kind: 'prepare-local-session-scratch'
+      kind: 'prepare-local-session-scratch',
+      groundingNavigation: 'groundingNavigation',
+      beforeInitialization: 'Qualify the selected Entry or choose the method from the actual goal. Establish a meaningful durable domain identity when the bounded work already makes it clear; otherwise use optional provisional scratch. This is not a required first mutation.'
     }) : null;
   return Object.freeze({
     schema: result.schema,
@@ -157,8 +169,8 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
 
 function projectLocalSessionScratchStart(runtime = {}, carriedWorkspaces = []) {
   const projected = projectPortableCliOperation(runtime, 'init-workspace', [
-    '<new-local-scratch-dir>', '--workspace-id', '<unique-session-local-id>',
-    '--title', '<session-working-title>', '--authors', '<authors>'
+    '<new-local-workspace-dir>', '--workspace-id', '<domain-or-provisional-id>',
+    '--title', '<domain-or-provisional-title>', '--authors', '<authors>'
   ]);
   return Object.freeze({
     ...projected,
@@ -167,15 +179,16 @@ function projectLocalSessionScratchStart(runtime = {}, carriedWorkspaces = []) {
     trigger: 'after-successful-route-less-orientation',
     recommendation: carriedWorkspaces.length
       ? 'Qualified Workspaces were carried. Inspect their exact material and determine whether the next substantive work belongs to an existing Workspace before treating a disposable session scratch as a new durable work identity. Scratch may be initialized for separate assistant working memory, but it does not replace or narrow carried context.'
-      : 'When local writing is allowed, initialize an independent disposable local working Workspace now, before waiting for a formal project or a continuity keyword. Use it for later meaningful qualified records, not placeholder Topics.',
+      : 'When local writing is allowed, use the actual intention and qualified Entry method to determine the initial working context. If the bounded domain is already clear, initialize the meaningful owning Workspace directly; otherwise prepare optional disposable scratch for real work. Do not wait for a formal project name or a continuity keyword, and do not author placeholder Topics.',
     carriedWorkspaceContinuity: Object.freeze({
       workspaceIds: Object.freeze(carriedWorkspaces.map((item) => String(item.id || '')).filter(Boolean)),
       preferred: carriedWorkspaces.length ? 'reconcile-qualified-carried-workspaces-before-choosing-new-durable-workspace' : 'prepare-disposable-local-scratch',
-      boundary: 'Local scratch is a temporary working facility, not a mandatory extra permanent Workspace. Never silently overwrite a carried source or infer ownership from carriage.'
+      boundary: 'Local scratch is a temporary working facility, not a mandatory extra permanent Workspace. Never silently overwrite a carried source or infer ownership from carriage.',
+      destinationDecision: 'Before the first durable authoring/checkpoint, review the owner and Workspace ID/title against the actual subject. A generic scratch identity is provisional; establish the appropriate durable domain before materializing knowledge when possible. Do not silently rename or reassign already qualified material.'
     }),
     firstWorkDecision: Object.freeze({
       trigger: 'on-a-later-user-turn-with-bounded-reusable-working-content-or-at-natural-stop',
-      positive: 'Before finalizing that turn, identify a truthful bounded provisional result or working direction. If locally writable and qualified, check the applicable schema and Parent, run author --preflight and author in the session Workspace, then manufacture, verify and make the first pointerless carrier available after the first qualified record. Do not require an accepted Project or a request to save.',
+      positive: 'Before finalizing that turn, identify a truthful bounded provisional result or working direction. If locally writable and qualified, check the applicable schema and Parent, run author --preflight and author in the session Workspace, then manufacture, verify and make the first pointerless carrier available after the first meaningful qualified state, using the actual owning Workspace and its explicit identity/target binding. Do not require an accepted Project or a request to save.',
       negative: 'For greetings, a single vague suggestion, explicit no-write, missing qualified schema/Parent, or non-documentable content, do not author a placeholder; defer, or state the exact blocker, and revisit when material circumstances change.',
       fidelity: 'Separate what the user expressed from assistant suggestions, possible plans, and accepted decisions. Initial content need not be a settled project.',
       boundary: 'Future-turn decision aid only. This field does not watch later messages, perform authoring, establish authority, or establish a delivered carrier.'
@@ -183,12 +196,12 @@ function projectLocalSessionScratchStart(runtime = {}, carriedWorkspaces = []) {
     deliverableBoundaryReview: Object.freeze({
       trigger: 'once-a-new-reusable-local-file-is-produced-and-verified-but-before-the-final-delivery-link',
       command: 'review-deliverable --artifact <actual-output-file> --workspace <prepared-local-scratch-dir>',
-      purpose: 'Obtain observed file existence, hash, and whether it resides in the qualified local working root; then decide whether to qualify and deliver a carrier or defer with a concrete reason.',
+      purpose: 'Obtain observed work-result file existence, hash, and whether it resides in the supplied local working root; use the actual reusable output, not the outgoing transport ZIP itself; then decide whether to qualify and deliver a carrier or defer with a concrete reason.',
       limitation: 'Read-only opt-in check, not a host hook, monitoring guarantee, qualified Topic validation, or proof that all material followed the carrier. Its use in ordinary ChatGPT Web is experimental.'
     }),
     firstCheckpoint: carriedWorkspaces.length
       ? 'Before manufacture, decide whether this is a continuation of the received carrier or an actually independent new root. For continuation use --package-parent <received-carrier.zip> and retain complete qualified Workspace snapshots needed for the next session; a new scratch alone is not equivalent to the received working set. Use --new-root only for a justified independent line. Inspect the final carrier in isolation before delivery.'
-      : 'After the first meaningful qualified work state, manufacture and verify a pointerless Workspace carrier with handoff --carrier-mode workspace --new-root, then deliver the exact carrier to the person while the session is still available. Continue later checkpoints with --package-parent <prior-carrier.zip>. If additional qualified sources are required for recovery, include their exact closure; scratch alone may be insufficient.',
+      : 'After the first meaningful qualified work state, manufacture and verify a pointerless Workspace carrier with handoff <workspace-dir> --carrier-mode workspace --new-root --workspace-id <qualified-workspace-id> --workspace-target <workspace-entrypoint-relative-path> --output-dir <output-dir>, then deliver the exact carrier to the person while the session is still available. Continue later checkpoints with --package-parent <prior-carrier.zip>. If additional qualified sources are required for recovery, include their exact closure; scratch alone may be insufficient.',
     exceptions: Object.freeze(['explicit-read-only-or-no-file-request', 'host-local-writes-unavailable', 'existing-selected-workspace-already-owns-the-work']),
     boundary: 'This is an advisory operation projection, not evidence that initialization occurred, not an automatic filesystem mutation, and not authority over a Project, Task, Role, remote source or existing carried Workspace.'
   });
@@ -196,10 +209,10 @@ function projectLocalSessionScratchStart(runtime = {}, carriedWorkspaces = []) {
 
 function projectPointerlessWorkspaceCarrierCapabilities({ runtime = {}, packageArg = '', carrierLineage = null, workspaces = [] } = {}) {
   const continueCarrier = projectPortableCliOperation(runtime, 'handoff', [
-    '<workspace-dir>', '--carrier-mode', 'workspace', '--package-parent', '<intended-predecessor-carrier.zip>', '--output-dir', '<output-dir>'
+    '<workspace-dir>', '--carrier-mode', 'workspace', '--package-parent', '<intended-predecessor-carrier.zip>', '--workspace-id', '<qualified-workspace-id>', '--workspace-target', '<workspace-entrypoint-relative-path>', '--output-dir', '<output-dir>'
   ]);
   const newRoot = projectPortableCliOperation(runtime, 'handoff', [
-    '<workspace-dir>', '--carrier-mode', 'workspace', '--new-root', '--output-dir', '<output-dir>'
+    '<workspace-dir>', '--carrier-mode', 'workspace', '--new-root', '--workspace-id', '<qualified-workspace-id>', '--workspace-target', '<workspace-entrypoint-relative-path>', '--output-dir', '<output-dir>'
   ]);
   const landing = projectPortableCliOperation(runtime, 'project-workspace-landing', [
     packageArg || '<handoff-package.zip>', '--repositories', '<repositories.json>'
@@ -208,6 +221,7 @@ function projectPointerlessWorkspaceCarrierCapabilities({ runtime = {}, packageA
     state: 'pointerless-workspace-carrier-ready',
     carrierLineage: compactCarrierLineage(carrierLineage),
     materialSourceIndependentFromCarrierParent: true,
+    workspaceBindingBoundary: 'Bind the actual qualified Workspace id and exact entrypoint relative path, not the scratch directory basename. Supply explicit --workspace-roots descriptors for additional Workspaces (id, root, workspaceTargetPath). A carrier parent does not implicitly include sibling snapshots.',
     workingSetDecision: Object.freeze({
       kind: 'reconcile-carried-workspaces-before-creating-durable-workspace',
       receivedWorkspaceIds: Object.freeze(workspaces.map((item) => String(item.id || '')).filter(Boolean)),

@@ -28,7 +28,8 @@ test('carrier frontier reads qualified Workspace archives, sorts leaves but does
       targets.push({workspaceId:id,path:wp});
       materializations.push({id,entries:[
         finalizeFile({path:wp,mediaType:'text/markdown',content:ws(id)}),
-        finalizeFile({path:`.topics/tasks/001-${id}.trace.md`,mediaType:'text/markdown',content:task(id,time)})
+        finalizeFile({path:`.topics/tasks/001-${id}.trace.md`,mediaType:'text/markdown',content:task(id,time)}),
+        finalizeFile({path:'deliverables/reference.md',mediaType:'text/markdown',content:`# Reference for ${id}\n`})
       ]});
     }
     const assembled = manufactureHandoffPackageV1Direct({carrierMode:'workspace',carrierLineage:{dimension:'012-1',parentDimension:'012',checkpointKind:'progression'},workspaceMaterializations:materializations,workspaceTargets:targets,additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
@@ -40,6 +41,20 @@ test('carrier frontier reads qualified Workspace archives, sorts leaves but does
     assert.equal((await discoverCarrierFrontier({carrier,limit:'abc'})).reason,'limit-invalid');
     const result=await discoverCarrierFrontier({carrier,limit:10});
     assert.equal(result.summary.qualifiedWorkspaces,2);
+    assert.equal(result.memberInventory.total,2);
+    const both = await discoverCarrierFrontier({carrier,view:'members',query:'reference.md',limit:1});
+    assert.equal(both.feed.total,2);
+    assert.equal(both.candidates[0].focusArg,'one/deliverables/reference.md');
+    const otherMember = await discoverCarrierFrontier({carrier,view:'members',query:'reference.md',cursor:both.feed.nextCursor});
+    assert.equal(otherMember.candidates[0].focusArg,'two/deliverables/reference.md');
+    assert.notEqual(otherMember.candidates[0].sha256,both.candidates[0].sha256);
+    assert.equal((await discoverCarrierFrontier({carrier,view:'members',workspace:'two',query:'reference.md',cursor:both.feed.nextCursor})).reason,'cursor-invalid-or-stale');
+    const updatedMaterials=materializations.map(item=>({...item,entries:item.entries.map(entry=>item.id==='one'&&entry.path==='deliverables/reference.md'?finalizeFile({path:entry.path,mediaType:'text/markdown',content:'# revised reference\n'}):entry)}));
+    const changed=manufactureHandoffPackageV1Direct({carrierMode:'workspace',carrierLineage:{dimension:'012-2',parentDimension:'012',checkpointKind:'progression'},workspaceMaterializations:updatedMaterials,workspaceTargets:targets,additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
+    assert.equal(changed.status,'ready',JSON.stringify(changed.findings));
+    const changedCarrier=path.join(dir,'changed.zip');
+    await writeFile(changedCarrier,handoffPackageV1ZipBytes(changed.bundle));
+    assert.equal((await discoverCarrierFrontier({carrier:changedCarrier,view:'members',query:'reference.md',cursor:both.feed.nextCursor})).reason,'cursor-invalid-or-stale');
     assert.equal(result.feed.total, result.summary.selectedTopologicalLeaves);
     assert.equal(result.feed.hasMore, false);
     assert.equal(result.feed.candidateKindCounts.task, 2);
@@ -149,6 +164,15 @@ test('focused lineage reports Parent integrity mismatches separately from relati
     assert.ok(focused.integrityFindings.some((f)=>f.code==='lineage.parent.integrityMismatch'),JSON.stringify(focused));
     assert.ok(focused.focusIntegrityFindings.some((f)=>f.nodeId===`one/${childPath}`));
     assert.equal(focused.focusNeighborhood.status,'ready');
+    const output=[]; const io={log:x=>output.push(x),error:x=>output.push(x)};
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--focus',`one/${childPath}`,'--brief'],io),0);
+    const brief=JSON.parse(output.at(-1));
+    const projected=brief.focus.edges.find(edge=>edge.kind==='parent');
+    assert.equal(projected.from,`one::one/${parentPath}`);
+    assert.equal(projected.to,`one::one/${childPath}`);
+    assert.equal(projected.resolution.state,'resolved');
+    assert.ok(brief.focus.parentIntegrityFindings.some(f=>f.code==='lineage.parent.integrityMismatch'));
+    assert.match(brief.focus.edgeBoundary,/Check Parent integrity findings separately/);
     assert.equal(focused.candidates.find((candidate)=>candidate.path===childPath)?.navigation.ancestorTrail[0]?.focusArg,`one/${parentPath}`);
     assert.ok(focused.candidates.find((candidate)=>candidate.path===childPath)?.navigation.observedParentIntegrityMismatchNodes.includes(`one/${childPath}`));
 
@@ -382,6 +406,49 @@ test('exact ordinary Workspace text reads use verified member bytes without prom
     await writeFile(carrier,handoffPackageV1ZipBytes(bundle.bundle));
     const baseline=await discoverCarrierFrontier({carrier,view:'inventory',scope:'all',brief:true});
     assert.equal(baseline.summary.loadedRecords,2);
+    assert.equal(baseline.memberInventory.total,5);
+    assert.equal(baseline.memberInventory.byWorkspace[0].members,5);
+    assert.ok(baseline.candidates.every(x => x.materialKind !== 'ordinary-workspace-member'));
+    const memberPage = await discoverCarrierFrontier({carrier,view:'members',workspace:'one',limit:2,brief:true});
+    assert.equal(memberPage.status,'ready');
+    assert.equal(memberPage.scope,'all');
+    assert.equal(memberPage.summary.scopedOrdinaryMembers,5);
+    assert.equal(memberPage.feed.total,5);
+    assert.equal(memberPage.feed.hasMore,true);
+    assert.equal(memberPage.candidates.length,2);
+    for (const candidate of memberPage.candidates) {
+      assert.equal(candidate.materialKind,'ordinary-workspace-member');
+      assert.equal(candidate.schemaId,undefined);
+      assert.equal(candidate.content,undefined);
+      assert.match(candidate.sha256,/^[a-f0-9]{64}$/);
+    }
+    const nextMembers = await discoverCarrierFrontier({carrier,view:'members',workspace:'one',limit:2,cursor:memberPage.feed.nextCursor});
+    assert.equal(nextMembers.feed.offset,2);
+    assert.ok(!nextMembers.candidates.some(x => memberPage.candidates.some(y => x.path === y.path)));
+    const lastMembers = await discoverCarrierFrontier({carrier,view:'members',workspace:'one',limit:2,cursor:nextMembers.feed.nextCursor});
+    assert.equal(lastMembers.feed.offset,4);
+    assert.equal(lastMembers.feed.hasMore,false);
+    assert.equal((await discoverCarrierFrontier({carrier,view:'members',workspace:'one',query:'seed',cursor:memberPage.feed.nextCursor})).reason,'cursor-invalid-or-stale');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'inventory',cursor:memberPage.feed.nextCursor})).reason,'cursor-invalid-or-stale');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'members',scope:'topics'})).feed.total,0);
+    assert.equal((await discoverCarrierFrontier({carrier,view:'members',kind:'task'})).reason,'members-view-incompatible');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'members',workspace:'missing'})).reason,'workspace-filter-unqualified');
+    assert.equal((await discoverCarrierFrontier({carrier,query:'seed'})).reason,'query-requires-members-view');
+    const matched = await discoverCarrierFrontier({carrier,view:'members',workspace:'one',query:'SEED.MD'});
+    assert.equal(matched.feed.total,1);
+    assert.equal(matched.candidates[0].focusArg,'one/inputs/01-seed.md');
+    const recovered = await discoverCarrierFrontier({carrier,focus:matched.candidates[0].focusArg,readContent:true,brief:true});
+    assert.equal(recovered.sourceRead.content,text);
+    assert.equal(recovered.sourceRead.sha256,matched.candidates[0].sha256);
+    const absent = await discoverCarrierFrontier({carrier,view:'members',query:'no-matching-name'});
+    assert.equal(absent.feed.total,0);
+    assert.equal(absent.summary.scopedOrdinaryMembers,5);
+    assert.match(absent.feed.interpretation,/not global absence/);
+    const output=[]; const memberIo={log:(line)=>output.push(line),error:(line)=>output.push(line)};
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--view','members','--workspace','one','--query','seed','--brief'],memberIo),0);
+    assert.equal(JSON.parse(output.at(-1)).candidates[0].path,'inputs/01-seed.md');
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--view','members','--query'],memberIo),2);
+    assert.equal(JSON.parse(output.at(-1)).reason,'cli-arguments-invalid');
     for (const [member,expected] of [['inputs/01-seed.md',text],['src/check.mjs',code],['inputs/empty.txt','']]) {
       const focus=`one/${member}`;
       const result=await discoverCarrierFrontier({carrier,focus,readContent:true,brief:true});

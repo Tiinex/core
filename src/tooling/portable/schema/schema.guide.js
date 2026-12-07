@@ -15,9 +15,11 @@ import { resolvePortableLlmCompanion } from './llm.companion.js';
 import { compilePortableSchemaContract, compilePortableSchemaContractChain } from './contract.compile.js';
 import { projectCreationRuntime } from './runtime.project.js';
 import { findSchemaMaterial } from '../input/portable.input.js';
+import { portableRuntimeValidationContractForSchema } from './qualifiedLocalRoot.runtime.js';
+import { sha256Hex, utf8Bytes } from '../../../export/package.bytes.js';
 
 export const PORTABLE_SCHEMA_GUIDE_SCHEMA_ID = 'tiinex.llm.schema-guide.v1';
-export const PORTABLE_SCHEMA_GUIDE_COMPILER_VERSION = '5';
+export const PORTABLE_SCHEMA_GUIDE_COMPILER_VERSION = '6';
 
 export function buildPortableSchemaGuide(input = {}, options = {}) {
   const schemaId = String(input.schemaId || options.schemaId || '').trim();
@@ -50,15 +52,42 @@ export function buildPortableSchemaGuide(input = {}, options = {}) {
     && qualifyBundledSchemaReadableText(module?.schemaSource, markdown).state === 'qualified'
     && creationContract?.capabilities?.semanticCreationAuthority === 'qualified'
     ? creationContract.creation : null;
-  const requiredSections = compiledContract ? uniqueStrings([
+  // A leaf's readable schema is not the whole active validator contract.
+  // Project the same exact, source-qualified composed runtime used by
+  // authoring/validation. Never borrow registered parent requirements for a
+  // different supplied schema representation. Keep creation inputs separate
+  // from instance/envelope obligations (the renderer owns envelope fields).
+  const exactRegisteredReadable = exactReadableContract && qualifyBundledSchemaReadableText(module?.schemaSource, markdown).state === 'qualified';
+  const runtimeValidation = exactRegisteredReadable ? portableRuntimeValidationContractForSchema(schemaId) : null;
+  const activeContract = runtimeValidation?.state === 'qualified' ? runtimeValidation.compiledContract : null;
+  const validation = activeContract?.validation || compiledContract?.validation;
+  const requiredSections = validation ? uniqueStrings([
     ...(exactRegisteredCreation?.requiredSections || []),
-    ...compiledContract.validation.requiredSections,
+    ...validation.requiredSections,
     ...(creationRequested ? compiledContract.creation.requiredSections : [])
   ]) : [];
-  const requiredFields = compiledContract ? [...compiledContract.validation.requiredFields] : [];
-  const optionalSections = detail === 'compact' ? [] : compiledContract ? [...compiledContract.validation.optionalSections] : [];
-  const optionalFields = detail === 'full' ? (compiledContract ? [...compiledContract.validation.optionalFields] : []) : [];
-  const conditionalRequirements = document ? buildConditionalRequirements(document) : [];
+  const requiredFields = validation ? [...validation.requiredFields] : [];
+  const leafRequiredFields = compiledContract ? [...compiledContract.validation.requiredFields] : [];
+  const optionalSections = detail === 'compact' ? [] : validation ? [...validation.optionalSections] : [];
+  const optionalFields = detail === 'full' ? (validation ? [...validation.optionalFields] : []) : [];
+  const conditionalRequirements = activeContract ? [
+    ...(validation.conditionalRequirements || []).map((entry) => Object.freeze({ source: 'validation-contract', group: entry.name, requiredWhen: entry.requiredWhen, requiredSections: entry.requiredSections, requiredFields: entry.requiredFields })),
+    ...buildConditionalRequirements(document).filter((entry) => entry.source === 'creation-contract')
+  ] : document ? buildConditionalRequirements(document) : [];
+  const declarationContracts = activeContract ? activeContract.declarations.filter((entry) => entry.targetHeadings?.length || compiledContract.declarations.some((local) => local.group === entry.group)) : (compiledContract?.declarations || []);
+  const validationProjection = Object.freeze({
+    state: activeContract ? 'qualified-composed-runtime-contract' : 'leaf-only-or-unavailable',
+    reason: activeContract ? '' : (runtimeValidation?.reason || 'exact-registered-readable-contract-not-established'),
+    lineage: Object.freeze(activeContract?.lineage || []),
+    ordinaryFieldGroups: Object.freeze((activeContract?.validation?.ordinaryGroups || []).map((group) => Object.freeze({
+      group: group.group, qualification: group.qualification, target: group.target,
+      requiredFields: group.requiredFields, ...(detail === 'full' ? { optionalFields: group.optionalFields } : {}),
+      contributors: Object.freeze((group.contributors || []).map((item) => Object.freeze({ schemaId: item.sourceSchemaId, requiredFields: item.requiredFields })))
+    }))),
+    requiredHeadings: Object.freeze(activeContract?.validation?.requiredHeadings || []),
+    requiredEntries: Object.freeze(activeContract?.validation?.requiredEntries || []),
+    boundary: activeContract ? 'Active inherited structural obligations; envelope and integrity fields are not additional caller creation inputs. A leaf Minimal Example may omit inherited requirements. Preflight still qualifies the actual instance.' : 'Only supplied leaf guidance is shown; inherited validation completeness is not established. Resolve the exact schema lineage and preflight before authoring.'
+  });
   const rules = document ? contractRules(document.validation) : [];
   const creationRules = document ? contractRules(document.creation) : [];
   const loadedLineageContract = creationRequested ? compileLoadedSchemaLineageContract(input.materials || input, schemaId) : null;
@@ -72,7 +101,7 @@ export function buildPortableSchemaGuide(input = {}, options = {}) {
   const requiredInputs = creationRequested ? creationRequiredInputs([
     ...(exactRegisteredCreation?.requiredInputs || []),
     ...(compiledContract ? compiledContract.creation.requiredInputs : []),
-    ...requiredFields.filter((field) => !creationCoveredFields.has(normalizeKey(field)))
+    ...leafRequiredFields.filter((field) => !creationCoveredFields.has(normalizeKey(field)))
   ], creationBindings) : [];
   const optionalInputs = creationRequested && compiledContract ? [...compiledContract.creation.optionalInputs] : [];
   const toolingConfiguration = creationRequested && compiledContract ? [...compiledContract.creation.toolingConfigurationFields] : [];
@@ -88,7 +117,9 @@ export function buildPortableSchemaGuide(input = {}, options = {}) {
     ref: schemaMaterial.path
   }));
   if (!companion.available) findings.push(portableFinding('info', 'portable.schema-guide.llm-companion.generic', 'No schema-specific LLM companion hints were registered; the guide was compiled generically from schema contracts and runtime capabilities.', { schemaId }));
-  const cacheBasis = binding.checksum?.value || binding.checksum || schemaMaterial?.markdown || `${schemaId}:${module?.id || ''}`;
+  const leafCacheBasis = schemaMaterial?.markdown ? sha256Hex(utf8Bytes(schemaMaterial.markdown)) : binding.checksum?.value || binding.checksum || `${schemaId}:${module?.id || ''}`;
+  const validationProjectionSha256 = activeContract ? sha256Hex(utf8Bytes(JSON.stringify(activeContract))) : '';
+  const cacheBasis = `${leafCacheBasis}:${validationProjectionSha256}`;
   const guide = Object.freeze({
     schema: PORTABLE_SCHEMA_GUIDE_SCHEMA_ID,
     schemaId,
@@ -99,6 +130,7 @@ export function buildPortableSchemaGuide(input = {}, options = {}) {
       schemaChecksum: binding.checksum?.value || binding.checksum || '',
       sourceCommit: binding.sourceCommit || '',
       compilerVersion: PORTABLE_SCHEMA_GUIDE_COMPILER_VERSION,
+      validationProjectionSha256,
       companionVersion: companion.version,
       companionSource: companion.source
     }),
@@ -116,10 +148,11 @@ export function buildPortableSchemaGuide(input = {}, options = {}) {
     }),
     factoryDescriptor: resolution.descriptor?.factory || null,
     creationBindings: Object.freeze(creationBindings.map((binding) => Object.freeze({ ...binding }))),
-    requiredInputs: Object.freeze(limitList(requiredInputs, detail === 'compact' ? 18 : 80)),
-    requiredStructure: Object.freeze(limitList(requiredSections, detail === 'compact' ? 14 : 80)),
-    requiredFields: Object.freeze(limitList(requiredFields, detail === 'compact' ? 24 : 120)),
-    declarationContracts: Object.freeze((compiledContract?.declarations || []).map((contract) => Object.freeze({
+    requiredInputs: Object.freeze(requiredInputs),
+    requiredStructure: Object.freeze(requiredSections),
+    requiredFields: Object.freeze(requiredFields),
+    validationProjection,
+    declarationContracts: Object.freeze(declarationContracts.map((contract) => Object.freeze({
       group: contract.group,
       targetHeadings: contract.targetHeadings,
       requiredFields: contract.requiredFields,
@@ -132,7 +165,7 @@ export function buildPortableSchemaGuide(input = {}, options = {}) {
       authoringInputs: false,
       statement: 'Create-surface prompt configuration is tooling metadata, not artifact content.'
     }),
-    conditionalRequirements: Object.freeze(conditionalRequirements.slice(0, detail === 'compact' ? 12 : 80)),
+    conditionalRequirements: Object.freeze(conditionalRequirements),
     optionalStructure: Object.freeze(optionalSections),
     optionalFields: Object.freeze(optionalFields),
     authoringSteps: Object.freeze(companion.authoringSteps.length ? companion.authoringSteps : defaultAuthoringSteps({ task, schemaId, requiredSections, requiredFields })),
@@ -209,6 +242,7 @@ export function planPortableArtifact(input = {}, options = {}) {
     providedInputs: Object.freeze([...provided.values()]),
     structure: Object.freeze(guide.requiredStructure.map((section, index) => Object.freeze({ order: index + 1, section }))),
     requiredFields: guide.requiredFields,
+    validationProjection: guide.validationProjection,
     authoringSteps: guide.authoringSteps,
     validationPlan: guide.validationPlan,
     conditionalRequirements: guide.conditionalRequirements,

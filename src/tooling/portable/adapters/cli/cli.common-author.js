@@ -28,15 +28,60 @@ async function assertAuthorUnlocked(workspaceRoot) {
   if (pending) throw Error(`portable.cli.author.commit.lock-blocked:${pending}: active or unrecovered local transaction; inspect the lock/journal and recover before authoring`);
 }
 
+// A root selector is a write boundary, not a best-effort CLI hint. In particular,
+// --root is the same explicit selector used by other portable operations; it
+// must never be silently discarded in favor of the process working directory.
+const AUTHOR_FLAGS = new Set([
+  'workspace', 'root', 'schema', 'path', 'directory', 'dir', 'body', 'content',
+  'title', 'summary', 'why', 'authors', 'created-at', 'status', 'transition',
+  'parent', 'no-parent', 'parent-source', 'parent-file', 'parent-reference', 'parent-permalink',
+  'historical-parent-proof', 'overwrite', 'preflight', 'validate-only', 'keep-invalid',
+  'max-files', 'max-text-bytes', 'expected-absolute-path',
+  'json', 'compact', 'full', 'content-sources', 'content-roots', 'decision-context'
+]);
+
+export function resolveAuthorWorkspaceRoot(parsed = {}) {
+  const flags = parsed.flags || {};
+  const unknown = Object.keys(flags).filter(key => !AUTHOR_FLAGS.has(key));
+  if (unknown.length) throw Error(`portable.cli.author.argument.unsupported:${unknown.join(',')}: use author --help; no write performed`);
+  if (parsed.repeatedFlags?.length) throw Error(`portable.cli.author.argument.repeated:${parsed.repeatedFlags.join(',')}: no write performed`);
+  for (const key of ['preflight','validate-only','overwrite','keep-invalid','no-parent']) {
+    if (Object.hasOwn(flags,key) && flags[key] !== true && flags[key] !== false)
+      throw Error(`portable.cli.author.argument.boolean-required:${key}`);
+  }
+  const positionals = parsed.positionals || [];
+  if (positionals.length > 2) throw Error('portable.cli.author.positionals.invalid: expected <workspace-dir> and optional artifact path');
+  const selectors = [
+    ...(positionals.length ? [['workspace-dir', positionals[0]]] : []),
+    ...['workspace', 'root'].filter(key => Object.hasOwn(flags, key)).map(key => [key, flags[key]])
+  ];
+  if (!selectors.length) throw Error('portable.cli.author.workspace.required: supply <workspace-dir>, --workspace <dir>, or --root <dir>; use . explicitly for the current directory');
+  for (const [key, value] of selectors) {
+    if (typeof value !== 'string' || !value.trim()) throw Error(`portable.cli.author.workspace.invalid:${key}`);
+  }
+  const roots = selectors.map(([,value]) => path.resolve(value));
+  if (roots.some(root => root !== roots[0])) throw Error('portable.cli.author.workspace.conflict: explicit Workspace selectors disagree; no write performed');
+  return roots[0];
+}
+
 export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
   const flags = parsed.flags || {};
-  const workspaceRoot = path.resolve(String(flags.workspace || parsed.positionals?.[0] || '.'));
+  const workspaceRoot = resolveAuthorWorkspaceRoot(parsed);
   await assertAuthorUnlocked(workspaceRoot);
   const stateSnapshot = await readAuthorSnapshot(workspaceRoot, STATE_RELATIVE_PATH);
   const state = readContinuationState(stateSnapshot);
   const schemaId = String(flags.schema || '').trim();
-  const requestedArtifactRelativePath = normalizeWorkspaceRelativePath(flags.path || parsed.positionals?.[1] || '');
-  const targetDirectory = normalizeWorkspaceRelativePath(flags.directory || flags.dir || '');
+  const pathSelectors = [...(parsed.positionals?.length > 1 ? [parsed.positionals[1]] : []), ...(Object.hasOwn(flags,'path') ? [flags.path] : [])];
+  const directorySelectors = ['directory','dir'].filter(key=>Object.hasOwn(flags,key)).map(key=>flags[key]);
+  if (pathSelectors.length && directorySelectors.length) throw Error('portable.cli.author.path-and-directory.conflict');
+  const normalizeTargets = selectors => selectors.map(value => {
+    if (typeof value !== 'string' || !normalizeWorkspaceRelativePath(value)) throw Error('portable.cli.author.destination.invalid');
+    return normalizeWorkspaceRelativePath(value);
+  });
+  const requestedPaths = normalizeTargets(pathSelectors), requestedDirectories = normalizeTargets(directorySelectors);
+  if (new Set(requestedPaths).size > 1 || new Set(requestedDirectories).size > 1) throw Error('portable.cli.author.destination.conflict');
+  const requestedArtifactRelativePath = requestedPaths[0] || '';
+  const targetDirectory = requestedDirectories[0] || '';
   const bodyPath = String(flags.body || flags.content || '').trim();
   if (!schemaId) throw new Error('portable.cli.author.schema.required');
   if (!requestedArtifactRelativePath && !targetDirectory) throw new Error('portable.cli.author.path-or-directory.required');
@@ -84,6 +129,11 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
   const parentPath = parentReference ? (parentSource ? path.resolve(parentSource) : safeWorkspaceTarget(workspaceRoot, parentReference)) : '';
   const artifactRelativePath = requestedArtifactRelativePath || await allocateArtifactRelativePath({ workspaceRoot, targetDirectory, parentRelativePath: parentReference, schemaId, title });
   const artifactPath = safeWorkspaceTarget(workspaceRoot, artifactRelativePath);
+  if (Object.hasOwn(flags, 'expected-absolute-path')) {
+    const expected = flags['expected-absolute-path'];
+    if (typeof expected !== 'string' || !path.isAbsolute(expected) || path.normalize(expected) !== artifactPath)
+      throw Error('portable.cli.author.destination-mismatch: --expected-absolute-path must match the resolved absolute artifact path from preflight. No write performed.');
+  }
   if (artifactRelativePath.toLowerCase().startsWith('.tiinex/') || (parentPath && (artifactPath === parentPath || (process.platform === 'win32' && artifactPath.toLowerCase() === parentPath.toLowerCase())))) throw Error('portable.cli.author.path.conflict');
   const predecessor = exactPredecessor || await readAuthorSnapshot(workspaceRoot, artifactRelativePath);
   if (predecessor.bytes !== null && (!flags.overwrite || !exactPredecessor)) throw Error(`portable.cli.author.path.exists:${artifactRelativePath}`);
@@ -217,8 +267,9 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     return Object.freeze({
       schema: 'tiinex.portable.common-author.result.v1',
       operation: 'author',
+      workspaceRoot,
       status: 'blocked',
-      artifact: Object.freeze({ path: artifactRelativePath, schemaId, written: false, predecessor: predecessorReceipt, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord) }),
+      artifact: Object.freeze({ path: artifactRelativePath, absolutePath: artifactPath, schemaId, written: false, predecessor: predecessorReceipt, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord) }),
       audit,
       stage,
       findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
@@ -231,11 +282,12 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     return Object.freeze({
       schema: 'tiinex.portable.common-author.result.v1',
       operation: 'author',
+      workspaceRoot,
       status: 'qualified-preflight',
-      artifact: Object.freeze({ path: artifactRelativePath, schemaId, written: false, predecessor: predecessorReceipt, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, preflight: true }),
+      artifact: Object.freeze({ path: artifactRelativePath, absolutePath: artifactPath, schemaId, written: false, predecessor: predecessorReceipt, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, preflight: true }),
       qualification: Object.freeze({ audit: audit.status, stage: stage.status, exportReady: Boolean(stage?.stagedArtifact?.qualification?.exportReady) }),
       findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
-      nextAction: 'Run the same author command without --preflight to retain the qualified artifact; no candidate was published; the predecessor and continuation state were preserved.',
+      nextAction: 'Compare workspaceRoot, artifact.absolutePath and parentPath with your intended owner, destination and Parent. If correct, run the same author command without --preflight; optionally bind the preflight destination with --expected-absolute-path. No candidate was published; the predecessor and continuation state were preserved.',
       boundary: 'Pre-author qualification uses the exact normal renderer, c14n-v2 sealing, audit, and staging path, without publishing a candidate, and leaves predecessor and continuation state unchanged. It performs no remote mutation.'
     });
   }
@@ -248,6 +300,7 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
   return Object.freeze({
     schema: 'tiinex.portable.common-author.result.v1',
     operation: 'author',
+    workspaceRoot,
     status: 'qualified',
     artifact: Object.freeze({ path: artifactRelativePath, absolutePath: artifactPath, schemaId, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, written: true, predecessor: Object.freeze({ present: predecessor.bytes !== null, disposition: predecessor.bytes === null ? 'created' : predecessor.bytes.equals(Buffer.from(markdown, 'utf8')) ? 'unchanged' : 'replaced' }) }),
     qualification: Object.freeze({ audit: audit.status, stage: stage.status, exportReady: Boolean(stage?.stagedArtifact?.qualification?.exportReady) }),

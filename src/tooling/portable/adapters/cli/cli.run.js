@@ -17,6 +17,7 @@ import { projectCommonCliDefaultOutput } from './cli.common-output.js';
 import { runSchemasCli } from './cli.schemas.js';
 import { runVersionCli, formatVersionHuman } from './cli.version.js';
 import { runCatalogCli, formatCatalogHuman, readCatalogContent } from './cli.catalog.js';
+import { runScaffoldPlanCli } from './cli.scaffold-plan.js';
 import { runLineageMaintenanceApplyCli, runLineageMaintenanceRecoveryCli } from './cli.lineage-maintenance.js';
 import { inspectPortableAssetRelocationWorkspace } from '../node/asset.relocation.inspect.js';
 import { inspectPortableScopedMoveWorkspace } from '../node/lineage.scoped-move.inspect.js';
@@ -32,6 +33,7 @@ import { readFile as readNodeFile } from 'node:fs/promises';
 import { runGitCommitProvenanceCli } from './cli.git-commit-provenance.js';
 import { runPortableAgentRoleSyncNode } from '../node/agent.roleSync.node.js';
 import { discoverCarrierFrontier } from '../node/carrierFrontier.discovery.js';
+import { projectDecisionGuidance, withDecisionGuidance, decisionGuidanceOperationSupported } from './cli.decision-guidance.js';
 
 export function portableCliRuntimeContentRoots(argv = process.argv.slice(2)) {
   const parsed = parseArgs(argv);
@@ -44,6 +46,17 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
   if (!parsed.command || parsed.command === 'help' || parsed.flags.help) {
     io.log(portableCliHelpText(runtime, parsed.flags.help ? parsed.surfaceCommand : ''));
     return 0;
+  }
+  if (Object.hasOwn(parsed.flags, 'decision-preview')) {
+    // Explicit no-action branch: never execute the underlying write or package
+    // operation even when the requested projection cannot be recovered.
+    if (parsed.flags['decision-preview'] !== true || !decisionGuidanceOperationSupported(parsed.command)) {
+      writeJson(io, { schema: 'tiinex.portable.decision-guidance.v1', state: 'unavailable', reason: 'invalid-preview-operation-or-flag', readOnly: true });
+      return 2;
+    }
+    const guidance = await projectDecisionGuidance(parsed, runtime, 'before');
+    writeJson(io, { ...(guidance || { schema: 'tiinex.portable.decision-guidance.v1', operation: parsed.command, phase: 'before', state: 'not-selected' }), readOnly: true, operationPerformed: false }, parsed.flags.compact !== true);
+    return guidance?.state === 'projected' ? 0 : 2;
   }
   if (parsed.command === 'operations') {
     writeJson(io, listPortableOperations(), parsed.flags.compact !== true);
@@ -67,18 +80,18 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
   }
   if (parsed.command === 'discover-carrier-frontier') {
     try {
-      const allowedFlags = new Set(['carrier','scope','limit','focus','compare-carrier','full','compact','cursor','kind','workspace','depth','view','brief','read-content','process-topology','context-source']);
+      const allowedFlags = new Set(['carrier','scope','limit','focus','compare-carrier','full','compact','cursor','kind','workspace','depth','view','brief','read-content','process-topology','context-source','query']);
       const unexpected = Object.keys(parsed.flags).filter((key) => !allowedFlags.has(key));
       if (unexpected.length || parsed.positionals.length > 1 ||
           ['full','compact','brief','read-content','process-topology'].some((key) => parsed.flags[key] !== undefined && parsed.flags[key] !== true) ||
-          ['carrier','scope','limit','focus','compare-carrier','cursor','kind','workspace','depth','view','context-source'].some((key) => parsed.flags[key] === true)) {
+          ['carrier','scope','limit','focus','compare-carrier','cursor','kind','workspace','depth','view','context-source','query'].some((key) => parsed.flags[key] === true)) {
         const result = { schema: 'tiinex.portable.carrier-frontier-discovery.v1', status: 'blocked',
           reason: 'cli-arguments-invalid', unexpectedFlags: unexpected,
           detail: 'Unknown flags, extra positionals, missing flag values and invalid boolean flag values are rejected.' };
         writeJson(io, result, parsed.flags.compact !== true);
         return 2;
       }
-      const result = await discoverCarrierFrontier({ carrier: parsed.positionals[0] || parsed.flags.carrier, scope: parsed.flags.scope, limit: parsed.flags.limit, focus: parsed.flags.focus, compareCarrier: parsed.flags['compare-carrier'], cursor: parsed.flags.cursor, workspace: parsed.flags.workspace, kind: parsed.flags.kind, depth: parsed.flags.depth, view: parsed.flags.view, brief: parsed.flags.brief === true, readContent: parsed.flags['read-content'] === true, processTopology: parsed.flags['process-topology'] === true, contextSource: parsed.flags['context-source'], full: parsed.flags.full === true });
+      const result = await discoverCarrierFrontier({ carrier: parsed.positionals[0] || parsed.flags.carrier, scope: parsed.flags.scope, limit: parsed.flags.limit, focus: parsed.flags.focus, compareCarrier: parsed.flags['compare-carrier'], cursor: parsed.flags.cursor, workspace: parsed.flags.workspace, kind: parsed.flags.kind, depth: parsed.flags.depth, view: parsed.flags.view, query: parsed.flags.query, brief: parsed.flags.brief === true, readContent: parsed.flags['read-content'] === true, processTopology: parsed.flags['process-topology'] === true, contextSource: parsed.flags['context-source'], full: parsed.flags.full === true });
       writeJson(io, result, parsed.flags.compact !== true);
       return result.status === 'blocked' ? 2 : 0;
     } catch (error) {
@@ -239,6 +252,16 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
       return 1;
     }
   }
+  if (parsed.command === 'plan-scaffold') {
+    try {
+      const result = await runScaffoldPlanCli(parsed, runtime);
+      writeJson(io, result, parsed.flags.compact !== true);
+      return result.status === 'ready' ? 0 : 2;
+    } catch (error) {
+      io.error(JSON.stringify({ schema: 'tiinex.portable.cli.error.v1', command: parsed.command, error: String(error?.message || error) }));
+      return 1;
+    }
+  }
   if (parsed.command === 'catalog') {
     try {
       const result = await runCatalogCli(parsed, runtime);
@@ -258,7 +281,7 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
     }
     if (parsed.command === 'author') {
       const result = await runCommonAuthorCli(parsed, runtime);
-      writeJson(io, result, parsed.flags.compact !== true);
+      writeJson(io, await withDecisionGuidance(result, parsed, runtime), parsed.flags.compact !== true);
       return result?.findingSummary?.counts?.error ? 2 : 0;
     }
     if (parsed.command === 'qualify-return') {
@@ -273,12 +296,12 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
     }
     if (parsed.command === 'review-deliverable') {
       const result = await runDeliverableContinuityReviewCli(parsed);
-      writeJson(io, result, parsed.flags.compact !== true);
+      writeJson(io, await withDecisionGuidance(result, parsed, runtime), parsed.flags.compact !== true);
       return result.status === 'blocked' ? 2 : 0;
     }
     if (parsed.command === 'init-workspace') {
       const result = await runCommonWorkspaceInitCli(parsed, runtime);
-      writeJson(io, result, parsed.flags.compact !== true);
+      writeJson(io, await withDecisionGuidance(result, parsed, runtime), parsed.flags.compact !== true);
       return result?.findingSummary?.counts?.error ? 2 : 0;
     }
     const timingEnabled = Boolean(parsed.flags['phase-timing']);
@@ -331,6 +354,7 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
     });
     if (parsed.flags.summary) output = withCliSummaryProjection(output, parsed.command, parsed.flags);
     output = projectCommonCliDefaultOutput(output, parsed, runtime);
+    output = await withDecisionGuidance(output, parsed, runtime);
     writeJson(io, output, parsed.flags.compact !== true);
     return result?.findingSummary?.counts?.error ? 2 : 0;
   } catch (error) {
@@ -691,9 +715,9 @@ function parseArgs(argv=[]) {
     command=({status:'schemas-status',sync:'schemas-sync',check:'schemas-check'})[subcommand]||`schemas-${subcommand}`;
     surfaceCommand='schemas';
   } else command=({orient:'orient-handoff-package',ground:'project-grounding-readiness',receive:'qualify-cold-start',validate:'audit-handoff-package-context',handoff:'manufacture-handoff-package',author:'author',compare:'compare-source-frontiers',reconcile:'prove-source-reconciliation','audit-recovery':'audit-recovery-acceptance'})[first]||first;
-  const flags={},positionals=[];
-  while(args.length){const token=args.shift();if(!token.startsWith('--')){positionals.push(token);continue;}const key=token.slice(2);flags[key]=!args.length||args[0].startsWith('--')?true:args.shift();}
-  return {command,flags,positionals,surfaceCommand};
+  const flags={},positionals=[],repeatedFlags=[];
+  while(args.length){const token=args.shift();if(!token.startsWith('--')){positionals.push(token);continue;}const key=token.slice(2);if(Object.hasOwn(flags,key))repeatedFlags.push(key);flags[key]=!args.length||args[0].startsWith('--')?true:args.shift();}
+  return {command,flags,positionals,surfaceCommand,repeatedFlags};
 }
 
 function writeJson(io, value, pretty = true) { io.log(JSON.stringify(value, null, pretty ? 2 : 0)); }

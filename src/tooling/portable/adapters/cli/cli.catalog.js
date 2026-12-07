@@ -6,6 +6,7 @@ import { SCAFFOLD_PLAN_SCHEMA_ID } from '../../../../scaffolds/scaffold.plan.js'
 import { SCAFFOLD_COMPOSITE_PLAN_SCHEMA_ID } from '../../../../scaffolds/scaffold.compose.js';
 import { schemaRegistry } from '../../../../schemas/registry.js';
 import { readPortableSelectedContent } from '../../content/contentSource.read.js';
+import { projectPortableCliOperation } from './cli.invocation.js';
 
 export async function runCatalogCli(parsed = {}, runtime = {}) {
   const runtimeSources = Array.isArray(runtime?.contentSources) ? runtime.contentSources.filter((source) => source?.status === 'ready') : [];
@@ -49,7 +50,7 @@ export async function runCatalogCli(parsed = {}, runtime = {}) {
     matching: schemaMatches.length
   });
   const errors = [entries, processes, scaffolds].flatMap((catalog) => catalog?.findings || []).filter((finding) => finding?.severity === 'error');
-  return Object.freeze({
+  const result = Object.freeze({
     schema: 'tiinex.portable.reusable-content-catalog.v1',
     status: discovery.status === 'ready' && !errors.length ? 'ready' : discovery.status === 'not-bundled' ? 'not-bundled' : errors.length ? 'blocked' : discovery.status,
     discovery: Object.freeze({
@@ -77,6 +78,45 @@ export async function runCatalogCli(parsed = {}, runtime = {}) {
       scaffoldCompositePlanSchema: SCAFFOLD_COMPOSITE_PLAN_SCHEMA_ID
     }),
     boundary: 'Read-only projection of exact reusable content selected by this runtime, including bundled, installed, or explicitly supplied qualified content sources. Schema labels and summaries aid discovery but are not normative contracts; read schema-guide and qualified schema/companion material before authoring. Catalog presence does not create applicability, Entry occurrence, Role/work authority, target binding, acceptance, or mutation authority.'
+  });
+  return parsed?.flags?.brief === true ? projectBriefCatalog(result, runtime, schemaQuery) : result;
+}
+
+// Keep the full existing catalog contract available for integrations. The brief
+// view is a navigation projection, never a second resolver or a currentness oracle.
+export function projectBriefCatalog(catalog = {}, runtime = {}, query = '') {
+  const q = String(query || '').trim().toLowerCase();
+  const matches = (...values) => !q || values.some(value => String(value || '').toLowerCase().includes(q));
+  const coord = item => Object.freeze({ sourceId: item.sourceId, artifactPath: item.artifactPath });
+  const allEntries = catalog.entries?.entries || [];
+  const allProcesses = catalog.processes?.processes || [];
+  const roots = allProcesses.filter(item => item.schemaId === 'tiinex.process.v1');
+  const allScaffolds = catalog.scaffolds?.scaffolds || [];
+  const allDocs = catalog.documentation?.entries || [];
+  const process = item => Object.freeze({ ...coord(item), schemaId: item.schemaId, title: item.title, summary: item.summary, sha256: item.sha256, selection: 'read-qualified-candidate-not-currentness', ...(item.schemaId === 'tiinex.process.v1' ? { relatedQuery: String(item.artifactPath || '').replace(/[^/]+$/, ''), relatedQueryBoundary: 'Directory-based discovery hint only, not a Parent or executable topology claim.' } : {}) });
+  return Object.freeze({
+    schema: catalog.schema,
+    projection: 'brief-navigation',
+    status: catalog.status,
+    query: q,
+    discovery: catalog.discovery,
+    sources: catalog.sources,
+    entries: Object.freeze({ status: catalog.entries?.status, reasonCode: catalog.entries?.reasonCode || '', total: allEntries.length, entries: Object.freeze(allEntries.filter(item => matches(item.label, item.canonicalIdentifier, item.summary, item.artifactPath)).map(item => Object.freeze({ ...coord(item), canonicalIdentifier: item.canonicalIdentifier, entryKind: item.entryKind, schemaId: item.schemaId, label: item.label, summary: item.summary, readQualified: item.readQualified }))) }),
+    processes: Object.freeze({ status: catalog.processes?.status, total: allProcesses.length, roots: roots.length, processes: Object.freeze(roots.filter(item => matches(item.title, item.summary, item.artifactPath)).map(process)), relatedMatches: Object.freeze(q ? allProcesses.filter(item => item.schemaId !== 'tiinex.process.v1' && matches(item.title, item.summary, item.artifactPath)).map(process) : []), boundary: 'Root and matching position discovery only. Historical positions may coexist; read exact relevant sources and qualify lineage, invocation and applicability. Parent and path are not executable order.' }),
+    scaffolds: Object.freeze({ status: catalog.scaffolds?.status, total: allScaffolds.length, scaffolds: Object.freeze(allScaffolds.filter(item => matches(item.handle, item.name, item.purpose, item.artifactPath)).map(item => Object.freeze({ ...coord(item), handle: item.handle, name: item.name, purpose: item.purpose, targetKind: item.targetKind, sha256: item.sha256, readQualified: item.readQualified }))) }),
+    documentation: Object.freeze({ total: allDocs.length, entries: Object.freeze(q ? allDocs.filter(item => matches(item.title, item.sourcePath)).map(item => Object.freeze({ sourceId: item.sourceId, sourcePath: item.sourcePath, title: item.title, sha256: item.sha256 })) : []) }),
+    schemas: Object.freeze({ state: catalog.schemas?.state, total: catalog.schemas?.total || 0, matching: q ? catalog.schemas?.matching || 0 : null, entries: Object.freeze(q ? catalog.schemas?.entries || [] : []) }),
+    findings: Object.freeze([...(catalog.entries?.findings || []), ...(catalog.processes?.findings || []), ...(catalog.scaffolds?.findings || [])]),
+    navigation: Object.freeze({
+      search: projectPortableCliOperation(runtime, 'catalog', ['--brief', '--json', '--query', '<term>']),
+      fullCatalog: projectPortableCliOperation(runtime, 'catalog', ['--json']),
+      readExact: projectPortableCliOperation(runtime, 'read-content', ['--source', '<source-id>', '--path', '<artifact-or-source-path>']),
+      planScaffold: projectPortableCliOperation(runtime, 'plan-scaffold', ['--root', '<explicit-local-workspace-root>', '--handles', '<comma-separated-exact-handles>']),
+      schemaGuide: projectPortableCliOperation(runtime, 'schema-guide', ['--schema', '<schema-id>']),
+      boundary: 'Choose only relevant reusable content; read the exact source before applying guidance. Plan is read-only and never authorizes apply.'
+    }),
+    capabilities: catalog.capabilities,
+    boundary: catalog.boundary
   });
 }
 

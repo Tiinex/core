@@ -40,12 +40,18 @@ test('focused handoff help exposes pointerless Workspace parent-vs-new-root capa
   assert.match(help, /\/usr\/bin\/node \/tmp\/tiinex\.bootstrap\/runtime\/tools\/tiinex-portable\.mjs handoff <workspace-dir> --carrier-mode workspace \(--package-parent <intended-predecessor-carrier\.zip> \| --new-root\)/);
   assert.match(help, /intended predecessor carrier, not the source package\/material origin/i);
   assert.match(help, /Omitting `--package-parent` does not silently mean new root/i);
+  assert.match(help, /--workspace-id <qualified-workspace-id>/);
+  assert.match(help, /--workspace-target <workspace-entrypoint-relative-path>/);
+  assert.match(help, /--workspace-roots <descriptors.json>/);
 });
 
 test('author and first formal Handoff help disclose exact local-only author/prefix options', () => {
   const authorHelp = portableCliHelpText(runtime, 'author');
   const handoffHelp = portableCliHelpText(runtime, 'handoff');
   const commonHelp = portableCliHelpText(runtime);
+  assert.match(authorHelp, /--no-parent/);
+  assert.match(authorHelp, /default is a candidate, not a semantic modelling decision/);
+  assert.match(authorHelp, /actual parentPath in preflight/);
   for (const value of [authorHelp, commonHelp]) assert.match(value, /--authors <author>/);
   assert.match(handoffHelp, /handoff <workspace-dir> \[--output-dir <dir>\] \[--carrier-prefix <prefix>\]/);
   assert.match(handoffHelp, /first locally authored formal Handoff.*--carrier-prefix/);

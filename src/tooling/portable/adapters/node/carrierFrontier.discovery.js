@@ -13,7 +13,7 @@ import { projectPortableTransitionCatalog } from '../../transitions/transition.c
 
 export const CARRIER_FRONTIER_DISCOVERY_SCHEMA_ID = 'tiinex.portable.carrier-frontier-discovery.v1';
 const CANDIDATE_KINDS = new Set(['evidence', 'task', 'project', 'reduction', 'return', 'decision', 'entry', 'handoff', 'process', 'transition-definition', 'role', 'policy', 'scaffold', 'other']);
-const DISCOVERY_VIEWS = new Set(['frontier', 'inventory']);
+const DISCOVERY_VIEWS = new Set(['frontier', 'inventory', 'members']);
 const MAX_READ_BYTES = 64 * 1024;
 
 // A bounded, read-only composition of existing qualified carrier and lineage providers.
@@ -21,10 +21,13 @@ const MAX_READ_BYTES = 64 * 1024;
 export async function discoverCarrierFrontier(input = {}) {
   const carrier = String(input.carrier || input.package || '').trim();
   if (!carrier) return blocked('carrier-path-required');
-  const scope = input.scope === undefined || input.scope === '' ? 'topics' : String(input.scope);
-  if (scope !== 'topics' && scope !== 'all') return blocked('scope-invalid', 'Expected --scope topics|all.');
   const view = String(input.view || 'frontier');
-  if (!DISCOVERY_VIEWS.has(view)) return blocked('view-invalid', 'Expected --view frontier|inventory.');
+  if (!DISCOVERY_VIEWS.has(view)) return blocked('view-invalid', 'Expected --view frontier|inventory|members.');
+  const scope = input.scope === undefined || input.scope === '' ? (view === 'members' ? 'all' : 'topics') : String(input.scope);
+  if (scope !== 'topics' && scope !== 'all') return blocked('scope-invalid', 'Expected --scope topics|all.');
+  const query = String(input.query || '').trim().toLowerCase();
+  if (query && view !== 'members') return blocked('query-requires-members-view', 'Path substring queries apply only to --view members.');
+  if (view === 'members' && (input.focus || input.kind || input.readContent || input.processTopology || input.contextSource || input.depth !== undefined || input.compareCarrier)) return blocked('members-view-incompatible', 'Use a separate exact focus read or lineage query for these options.');
   if (input.contextSource && !input.processTopology) return blocked('context-source-requires-process-topology', 'Use --context-source only together with --focus <qualified-process-path> --process-topology.');
   if (input.processTopology && !String(input.focus || '').trim()) return blocked('process-topology-requires-focus', 'Use --focus <qualified-process-path> with --process-topology.');
   if (input.readContent && !String(input.focus || '').trim()) return blocked('read-content-requires-focus', 'Use --focus <workspace/path> with --read-content.');
@@ -52,6 +55,7 @@ export async function discoverCarrierFrontier(input = {}) {
   }
   const files = [];
   const workspaceCounts = [];
+  const ordinaryMembers = [];
   for (const workspace of inspection.workspaces || []) {
     const workspaceId = String(workspace.workspaceId || '');
     const entries = listHandoffWorkspaceEntries(inspection.workspaceByteProvider, workspaceId);
@@ -59,7 +63,12 @@ export async function discoverCarrierFrontier(input = {}) {
     let count = 0;
     for (const entry of entries) {
       const innerPath = String(entry.path || entry.innerPath || '');
-      if (!innerPath.endsWith('.trace.md') && !innerPath.endsWith('.workspace.md')) continue;
+      if (!innerPath.endsWith('.trace.md') && !innerPath.endsWith('.workspace.md')) {
+        // Metadata only: do not decode or inspect ordinary member contents
+        // for discovery. These names are not artifact titles or authority.
+        ordinaryMembers.push({ workspaceId, path: innerPath, focusArg: `${workspaceId}/${innerPath}`, bytes: entry.bytes, sha256: entry.sha256, materialKind: 'ordinary-workspace-member' });
+        continue;
+      }
       files.push({ path: `${workspaceId}/${innerPath}`, content: Buffer.from(entry.data).toString('utf8') });
       count++;
     }
@@ -68,6 +77,14 @@ export async function discoverCarrierFrontier(input = {}) {
   if (workspaceFilter && !workspaceCounts.some((workspace) => workspace.id === workspaceFilter)) {
     return blocked('workspace-filter-unqualified', 'The selected Workspace is not a verified member of this carrier.');
   }
+  if (view === 'members') return projectOrdinaryMembers({ ordinaryMembers, workspaceCounts, scope, workspaceFilter, query, limit, cursor: input.cursor });
+  const memberInventory = {
+    total: ordinaryMembers.filter((entry) => !workspaceFilter || entry.workspaceId === workspaceFilter).length,
+    byWorkspace: workspaceCounts.filter((workspace) => !workspaceFilter || workspace.id === workspaceFilter).map((workspace) => ({ workspaceId: workspace.id, members: ordinaryMembers.filter((entry) => entry.workspaceId === workspace.id).length })),
+    coverage: 'ordinary members of verified carried snapshots, including outside .topics; not external sources',
+    navigation: '--view members [--workspace <id>] [--query <path-substring>] --brief',
+    boundary: 'Frontier and schema-typed inventory omit ordinary files. Counts do not establish relevance, semantic qualification, currentness or absence outside the carried snapshots.'
+  };
   const parsed = normalizePortableInput({ files });
   const projection = projectPortableLineageOperativeState({ records: parsed.records, findings: parsed.findings });
   const recordsByPath = new Map(parsed.records.map((record) => [record.path, record]));
@@ -261,6 +278,7 @@ export async function discoverCarrierFrontier(input = {}) {
     focusedSchemaContinuity,
     processIdentifierCollisions: view === 'inventory' && kindFilter === 'process' ? processIdentifierCollisions : [],
     capabilityAvailability,
+    memberInventory,
     summary: {
       qualifiedWorkspaces: workspaceCounts.length,
       loadedRecords: parsed.records.length,
@@ -319,6 +337,7 @@ export async function discoverCarrierFrontier(input = {}) {
     focusedSchemaContinuity: result.focusedSchemaContinuity,
     processIdentifierCollisions: result.processIdentifierCollisions,
     capabilityAvailability: result.capabilityAvailability,
+    memberInventory: result.memberInventory,
     summary: result.summary,
     feed: { view, total: result.feed.total, offset: result.feed.offset, returned: result.feed.returned, hasMore: result.feed.hasMore,
       nextCursor: result.feed.nextCursor, filter: result.feed.filter, candidateKindCounts: result.feed.candidateKindCounts,
@@ -329,6 +348,12 @@ export async function discoverCarrierFrontier(input = {}) {
     focus: result.focusNeighborhood ? {
       status: result.focusNeighborhood.status, summary: result.focusNeighborhood.summary,
       nodes: (result.focusNeighborhood.nodes || []).map(({id,path,title,schemaId})=>({id,path,title,schemaId})),
+      // Preserve actual directed connections in the bounded focus projection.
+      // A list of connected nodes alone cannot tell a reader which is a
+      // Parent, dependency, or relation target. Keep resolution/qualification
+      // separate from the independent Parent integrity findings below.
+      edges: (result.focusNeighborhood.edges || []).map(({kind,semanticCategory,from,to,declaredBy,reference,declaration,resolution,qualification}) => ({kind,semanticCategory,from,to,declaredBy,reference,declaration,resolution,qualification})),
+      edgeBoundary: 'Explicit loaded reference/relationship projection, not semantic currentness, execution order or acceptance. Check Parent integrity findings separately; ordinary body links are not promoted to typed relations.',
       findings: result.focusNeighborhood.findings,
       parentIntegrityFindings: result.focusIntegrityFindings
     } : null,
@@ -360,6 +385,29 @@ export async function discoverCarrierFrontier(input = {}) {
     boundaries: { carrier: result.boundaries.carrier, source: result.boundaries.source,
       currentness: result.boundaries.currentness, leaves: result.boundaries.leaves,
       findings: result.boundaries.findings }
+  };
+}
+
+// A separate bounded view of ordinary members. No semantic nodes, content
+// matching, authority inference or broad extraction. The cursor binds the
+// selected carried byte identities as well as the filters and ordering.
+function projectOrdinaryMembers({ ordinaryMembers, workspaceCounts, scope, workspaceFilter, query, limit, cursor }) {
+  const scoped = ordinaryMembers.filter((member) => (!workspaceFilter || member.workspaceId === workspaceFilter) && (scope === 'all' || member.path.startsWith('.topics/')));
+  const candidates = scoped.filter((member) => !query || member.path.toLowerCase().includes(query))
+    .sort((a,b) => a.workspaceId.localeCompare(b.workspaceId) || a.path.localeCompare(b.path));
+  const fingerprint = createHash('sha256').update(JSON.stringify({ scope, view: 'members', workspaceFilter, query, candidates })).digest('hex');
+  const requestedCursor = String(cursor || '').trim();
+  const state = requestedCursor ? decodeFrontierCursor(requestedCursor) : {offset: 0, fingerprint};
+  if (!state || state.fingerprint !== fingerprint || !Number.isSafeInteger(state.offset) || state.offset < 0 || (requestedCursor && state.offset >= candidates.length)) return blocked('cursor-invalid-or-stale', 'Use the next cursor from the same carried member query.');
+  const offset = state.offset;
+  const page = candidates.slice(offset, offset + limit);
+  const next = offset + page.length;
+  return {
+    schema: CARRIER_FRONTIER_DISCOVERY_SCHEMA_ID, status: 'ready', view: 'members', scope,
+    summary: { qualifiedWorkspaces: workspaceCounts.length, scopedOrdinaryMembers: scoped.length, matchingOrdinaryMembers: candidates.length, shown: page.length },
+    feed: { view: 'members', ordering: 'workspace-and-path', total: candidates.length, offset, returned: page.length, hasMore: next < candidates.length, nextCursor: next < candidates.length ? encodeFrontierCursor({offset: next, fingerprint}) : null, filter: {workspace: workspaceFilter || null, pathSubstring: query || null}, interpretation: 'Path metadata only. Unfiltered coverage concerns carried ordinary members, not semantic artifacts or unavailable external files; an empty filtered match is not global absence.' },
+    candidates: page,
+    boundaries: { carrier: 'Verified carried Workspace byte bindings only; not a full external source inventory.', source: 'read-only, metadata only; no ordinary content read or Workspace extraction', semantics: 'Ordinary members are not lineage nodes, schema-qualified artifacts, accepted deliverables, currentness or authority.', exactRead: 'Use a separate --focus <workspace/path> --read-content --brief for lossless bounded UTF-8 members. Binary or oversized members require a separately qualified access path.' }
   };
 }
 

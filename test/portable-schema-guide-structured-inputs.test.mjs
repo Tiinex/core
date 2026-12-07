@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { planPortableArtifact } from '../src/tooling/portable/schema/schema.guide.js';
+import { buildPortableSchemaGuide, planPortableArtifact } from '../src/tooling/portable/schema/schema.guide.js';
+import { projectPortableSchemaRegistryMaterial } from '../src/tooling/portable/schema/registry.material.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const coreRoot = path.resolve(here, '..');
@@ -147,4 +148,26 @@ test('Feedback guide and plan include exact inherited Signal sections without in
   assert.equal(result.plan.readyToDraft,false);
   const complete=planPortableArtifact({files,schemaId:'tiinex.feedback.v1',task:'create',values});
   assert.equal(complete.plan.readyToDraft,true,JSON.stringify(complete.plan));
+});
+
+
+test('schema guide exposes the active inherited Evidence requirement and its exact owning heading for read and authoring', () => {
+  const files = projectPortableSchemaRegistryMaterial().files.filter(file => ['tiinex.root.v1.schema.md','tiinex.preservation.v1.schema.md','tiinex.evidence.v1.schema.md'].some(name=>file.path.endsWith(name)));
+  for (const task of ['read','create','continue']) {
+    const {guide} = buildPortableSchemaGuide({files,schemaId:'tiinex.evidence.v1',task});
+    assert.equal(guide.validationProjection.state,'qualified-composed-runtime-contract');
+    assert.ok(guide.requiredFields.includes('Not Yet Used As'));
+    const group = guide.validationProjection.ordinaryFieldGroups.find(x=>x.group==='Interpretation Limits');
+    assert.equal(group.target.heading,'## Interpretation Limits');
+    assert.ok(group.requiredFields.includes('Not Yet Used As'));
+    assert.ok(group.contributors.some(x=>x.schemaId==='tiinex.preservation.v1'&&x.requiredFields.includes('Not Yet Used As')));
+    assert.ok(guide.declarationContracts.some(x=>x.group==='Evidence Material'&&x.requiredFields.includes('Material Kind')));
+    assert.match(guide.cacheBasis.validationProjectionSha256,/^[0-9a-f]{64}$/);
+    assert.ok(!guide.requiredInputs.includes('Envelope Schema'));
+  }
+  const alternate = files.map(file=>file.path.endsWith('tiinex.evidence.v1.schema.md')?{path:file.path,sourceMode:'node-local',content:file.content.replace('Evidence artifacts should keep the lineage label first.','Evidence artifacts should keep their own label first.')}:file);
+  const {guide:other} = buildPortableSchemaGuide({files:alternate,schemaId:'tiinex.evidence.v1',task:'read'});
+  assert.equal(other.validationProjection.state,'leaf-only-or-unavailable');
+  assert.equal(other.cacheBasis.validationProjectionSha256,'');
+  assert.ok(!other.requiredFields.includes('Not Yet Used As'));
 });

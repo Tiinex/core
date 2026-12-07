@@ -6,6 +6,8 @@ test('pointerless Start preserves pre-Entry evidence and carries it into later m
  const s=render('workspace');
  assert.ok(s.indexOf('## Common Pre-Entry Semantic Grounding')<s.indexOf('## Grounding-to-Guidance Continuity'));
  assert.ok(s.indexOf('## Grounding-to-Guidance Continuity')<s.indexOf('## Guided Entry Selection Interpretation'));
+ assert.match(s,/The schema-typed inventory is not an inventory of all carried files/);
+ assert.match(s,/identify synthesis as derived/);
  assert.match(s,/reuse the \*\*qualified semantic picture already established\*\*/);
  assert.match(s,/do not claim that a later discovery was known at cold start/);
  assert.match(s,/rather than restarting from a generic Tiinex tutorial/);
