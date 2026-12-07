@@ -15,16 +15,23 @@ import { C14N_V2_VALIDATOR_TARGET } from '../src/integrity/integrity.methodRefer
 import { currentSchemaTarget } from './helpers/current-schema-targets.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
-const nativeRoot=path.resolve(process.env.TIINEX_TEST_NATIVE_ROOT || '../native');
-const identify='.topics/.processes/knowledge-refinement/001-1-identify-reusable-knowledge-boundaries.trace.md';
-const review='.topics/.processes/knowledge-refinement/001-3-review-independent-use-and-consolidation.trace.md';
-const sourceId='@tiinex/native';
+// Projection tests own synthetic material, not the current Native method or a
+// moving external checkout. Core CI deliberately pins Native schema content.
+const identify='.topics/documentation/001-model.trace.md';
+const review='.topics/documentation/002-review.trace.md';
+const sourceId='@fixture/decision-guidance';
 async function fixture(t) {
   const root=await mkdtemp(path.join(tmpdir(),'tiinex-decision-guidance-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   const owner=path.join(root,'workspace');await mkdir(owner);
   const body=path.join(root,'body.md');await writeFile(body,'# Probe\n\n## Current Read\n\nAn atomic knowledge unit without extra ceremony.\n\n## Design Direction\n\nNo additional artificial material is needed.\n');
   const context=path.join(root,'selectors.json');
+  const nativeRoot=path.join(root,'selected-content');
+  await mkdir(path.join(nativeRoot,'.topics/documentation'),{recursive:true});
+  await writeFile(path.join(nativeRoot,'package.json'),JSON.stringify({name:sourceId,version:'1.0.0',tiinex:{contentSource:{}}}));
+  const fixtureText=(title,signal)=>sealC14nV2Self(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${currentSchemaTarget('tiinex.root.v1')})\n- Current\n  - Current Schema: [tiinex.topic.v1](${currentSchemaTarget('tiinex.topic.v1')})\n  - Created At: 2026-09-24 01:00:00\n  - Authors: Fixture\n  - Summary: ${title}.\n  - Status: ready/local\n\n---\n\n# ${title}\n\n## Current Read\n\nSynthetic fixture, not operational authority.\n\n## Design Direction\n\n### Completion Signal\n\n${signal}\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`).markdown;
+  await writeFile(path.join(nativeRoot,identify),fixtureText('Model fixture','A bounded local modelling plan is recorded.'));
+  await writeFile(path.join(nativeRoot,review),fixtureText('Review fixture','Return a defensible useful and navigable knowledge delta or explicitly limited result.'));
   const selector=async (sourcePath,section)=>({kind:'runtime-content',sourceId,sourcePath,section,sha256:digest(await readFile(path.join(nativeRoot,sourcePath)))});
   const model=await selector(identify,'Completion Signal'), finish=await selector(review,'Completion Signal');
   const contentSource=await discoverLocalTiinexContentSource({root:nativeRoot});assert.equal(contentSource.status,'ready');

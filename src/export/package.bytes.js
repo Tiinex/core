@@ -72,8 +72,21 @@ export function stableFingerprintBytes(value) {
   return `tixfp1-${(hash >>> 0).toString(16).padStart(8, '0')}`;
 }
 
+// Synchronous exact SHA-256 is required by the existing portable contracts.
+// Node hosts expose a native implementation without a Node builtin import in
+// the shared/browser graph. Other hosts retain the portable implementation.
+// Never cache a digest by object identity: a Uint8Array may be mutable.
+const nodeCreateHash = (() => {
+  const host = globalThis.process;
+  if (host?.versions?.node && typeof host.getBuiltinModule === 'function') {
+    return host.getBuiltinModule('node:crypto')?.createHash;
+  }
+  return undefined;
+})();
+
 export function sha256Hex(value) {
   const bytes = readOnlyUint8View(value);
+  if (nodeCreateHash) return nodeCreateHash('sha256').update(bytes).digest('hex');
   const words = [];
   const bitLength = bytes.length * 8;
   const paddedLength = (((bytes.length + 9 + 63) >> 6) << 6);

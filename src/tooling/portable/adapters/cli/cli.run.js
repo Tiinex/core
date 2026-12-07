@@ -274,6 +274,25 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
     }
   }
   try {
+    // One initialized runtime, independent material scopes and qualification.
+    // Do not merge records from distinct roots or turn an execution error
+    // into an empty qualified mapping. Legacy single/combined calls unchanged.
+    if (Object.hasOwn(parsed.flags, 'independent-roots')) {
+      const allowed = new Set(['independent-roots','compact','json','full','phase-timing','content-sources','content-roots','max-files','max-text-bytes']);
+      if (parsed.command !== 'project-workspace-package-sources' || parsed.flags['independent-roots'] !== true || !parsed.positionals.length || parsed.repeatedFlags?.length || Object.keys(parsed.flags).some(key=>!allowed.has(key))) throw new Error('portable.cli.independent-roots.invalid');
+      const roots = parsed.positionals.map(root=>path.resolve(root));
+      if (new Set(roots).size !== roots.length) throw new Error('portable.cli.independent-roots.duplicate');
+      const { 'independent-roots': _batch, ...flags } = parsed.flags;
+      const results=[];
+      for (const root of roots) {
+        const started=monotonicNowMs();
+        const {input,options}=await commandInput({...parsed,positionals:[root],flags},runtime);
+        const result=await runPortableOperation(parsed.command,input,options);
+        results.push({root,result,...(flags['phase-timing']?{elapsedMs:elapsedMs(started)}:{})});
+      }
+      writeJson(io,{schema:'tiinex.portable.independent-workspace-package-sources.v1',status:'ready',roots:results,boundary:'Independent root receipts; no combined authority or mutation. Inspect each qualification and findings.'},flags.compact!==true);
+      return 0;
+    }
     if (['schemas-status', 'schemas-sync', 'schemas-check'].includes(parsed.command)) {
       const result = await runSchemasCli(parsed);
       writeJson(io, result, parsed.flags.compact !== true);
