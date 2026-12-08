@@ -1,5 +1,5 @@
 import { inspectExportPackageBundle } from './package.builder.js';
-import { packageFileByteView, packageFileBytes } from './package.bytes.js';
+import { packageFileByteView, crc32Bytes } from './package.bytes.js';
 import { inspectTreeExportBundle } from './tree.bundle.js';
 
 export function exportPackageZipUint8Array(bundle = {}) {
@@ -37,7 +37,7 @@ function storedZip(entries) {
   for (const entry of entries) {
     const name = utf8(entry.name);
     const data = entry.data instanceof Uint8Array ? entry.data : utf8(String(entry.data || ''));
-    const crc = crc32(data);
+    const crc = crc32Bytes(data);
     const local = new Uint8Array(30 + name.length);
     const view = new DataView(local.buffer);
     view.setUint32(0, 0x04034b50, true);
@@ -109,20 +109,4 @@ function concat(parts = []) {
   let offset = 0;
   for (const part of parts) { out.set(part, offset); offset += part.length; }
   return out;
-}
-
-const CRC_TABLE = makeCrcTable();
-function crc32(buffer) {
-  let crc = 0xffffffff;
-  for (const byte of buffer) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
-function makeCrcTable() {
-  const table = new Uint32Array(256);
-  for (let index = 0; index < 256; index += 1) {
-    let value = index;
-    for (let bit = 0; bit < 8; bit += 1) value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
-    table[index] = value >>> 0;
-  }
-  return table;
 }

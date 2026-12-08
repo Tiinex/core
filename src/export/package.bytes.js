@@ -84,6 +84,32 @@ const nodeCreateHash = (() => {
   return undefined;
 })();
 
+// ZIP CRC-32 (IEEE). Use the host accelerator without importing Node in
+// the shared/browser graph. No memoization of mutable bytes.
+const nodeCrc32 = (() => {
+  const host = globalThis.process;
+  if (host?.versions?.node && typeof host.getBuiltinModule === 'function') {
+    return host.getBuiltinModule('node:zlib')?.crc32;
+  }
+  return undefined;
+})();
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < table.length; i++) {
+    let c = i;
+    for (let bit = 0; bit < 8; bit++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+export function crc32Bytes(value) {
+  const bytes = readOnlyUint8View(value);
+  if (typeof nodeCrc32 === 'function') return nodeCrc32(bytes) >>> 0;
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 export function sha256Hex(value) {
   const bytes = readOnlyUint8View(value);
   if (nodeCreateHash) return nodeCreateHash('sha256').update(bytes).digest('hex');

@@ -1,4 +1,4 @@
-import { packageFileBytes, sha256Hex } from '../../../export/package.bytes.js';
+import { packageFileBytes, sha256Hex, crc32Bytes } from '../../../export/package.bytes.js';
 
 export function inspectStoredWorkspaceArchiveBytes(bytesInput = new Uint8Array(), normalizeInnerPath = () => Object.freeze({ state: 'invalid', path: '' }), options = {}) {
   const bytes = options.ownedBytes === true && bytesInput instanceof Uint8Array ? bytesInput : packageFileBytes({ data: bytesInput });
@@ -31,7 +31,7 @@ export function inspectStoredWorkspaceArchiveBytes(bytesInput = new Uint8Array()
     if (method !== 0) findings.push(finding('error', 'portable.handoff-workspace-provider.archive.decoder-unavailable', 'Workspace archive entry codec is unavailable to the package-local stored-ZIP provider.', { path: rawName, method }));
     if (compressedSize !== uncompressedSize) findings.push(finding('error', 'portable.handoff-workspace-provider.archive.size-shape-invalid', 'Stored workspace archive entry has divergent compressed/uncompressed sizes.', { path: rawName }));
     const data = bytes.subarray(dataStart, dataEnd);
-    if (method === 0 && crc32(data) !== crc) findings.push(finding('error', 'portable.handoff-workspace-provider.archive.crc-mismatch', 'Workspace archive entry CRC does not match exact carried bytes.', { path: rawName }));
+    if (method === 0 && crc32Bytes(data) !== crc) findings.push(finding('error', 'portable.handoff-workspace-provider.archive.crc-mismatch', 'Workspace archive entry CRC does not match exact carried bytes.', { path: rawName }));
     entries.push(deepFreeze({ rawPath: rawName, path: normalized.path || rawName, bytes: data.byteLength, sha256: sha256Hex(data), crc32: crc, method, localOffset: offset, data }));
     offset = dataEnd;
   }
@@ -90,6 +90,3 @@ function compareCentralEntries(entries, central, findings) {
 function duplicates(values = []) { const counts = new Map(); for (const value of values) counts.set(value, (counts.get(value) || 0) + 1); return [...counts.entries()].filter(([, count]) => count > 1).map(([value]) => value); }
 function finding(severity, code, message, extra = {}) { return Object.freeze({ severity, code, message, ...extra }); }
 function deepFreeze(value) { if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value; if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return value; for (const child of Object.values(value)) deepFreeze(child); return Object.freeze(value); }
-const CRC_TABLE = makeCrcTable();
-function crc32(buffer) { let crc = 0xffffffff; for (const byte of buffer) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8); return (crc ^ 0xffffffff) >>> 0; }
-function makeCrcTable() { const table = new Uint32Array(256); for (let index = 0; index < 256; index += 1) { let value = index; for (let bit = 0; bit < 8; bit += 1) value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1); table[index] = value >>> 0; } return table; }
