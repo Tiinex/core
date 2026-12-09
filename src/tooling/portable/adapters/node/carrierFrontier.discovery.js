@@ -1,4 +1,5 @@
-import { resolve, posix } from 'node:path';
+import { resolve, dirname, join, posix } from 'node:path';
+import { realpath, lstat, mkdtemp, writeFile, readFile, link, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { canonicalC14nV2SelfState } from '../../../../integrity/integrity.c14nV2.js';
 import { parseArtifactMarkdown } from '../../../../artifacts/artifact.parse.js';
@@ -8,13 +9,69 @@ import { inspectHandoffPackageV1 } from '../../handoff/handoffPackageV1.inspect.
 import { listHandoffWorkspaceEntries, resolveHandoffWorkspaceEntry } from '../../handoff/workspaceByteProvider.js';
 import { normalizePortableInput } from '../../input/portable.input.js';
 import { projectPortableLineageOperativeState } from '../../lineage/lineage.operativeState.js';
+import { searchPortableLineage } from '../../lineage/lineage.search.js';
 import { projectPortableLineageRelationNeighborhood } from '../../lineage/lineage.relationNeighborhood.js';
 import { projectPortableTransitionCatalog } from '../../transitions/transition.catalog.js';
 
 export const CARRIER_FRONTIER_DISCOVERY_SCHEMA_ID = 'tiinex.portable.carrier-frontier-discovery.v1';
 const CANDIDATE_KINDS = new Set(['evidence', 'task', 'project', 'reduction', 'return', 'decision', 'entry', 'handoff', 'process', 'transition-definition', 'role', 'policy', 'scaffold', 'other']);
-const DISCOVERY_VIEWS = new Set(['frontier', 'inventory', 'members']);
+const DISCOVERY_VIEWS = new Set(['frontier', 'inventory', 'members', 'search', 'focus']);
 const MAX_READ_BYTES = 64 * 1024;
+
+// Explicit local output, not a discovery operation or semantic transition.
+// Share the exact qualified Workspace member resolver with source reads. No
+// decoded content, implicit extraction, mutable source binding or authority.
+export async function materializeCarriedMember(input = {}) {
+  const schema = 'tiinex.portable.carried-member-materialization.v1';
+  const reject = (reason, detail = '') => ({ schema, status: 'blocked', reason, detail });
+  const carrier = String(input.carrier || '');
+  const focus = String(input.focus || '');
+  const output = String(input.output || '');
+  if (!carrier.trim() || !focus.trim() || !output.trim() || [carrier,focus,output].some(x => /[\x00-\x1f]/.test(x))) return reject('explicit-carrier-focus-output-required');
+  const outputPath = resolve(output);
+  const parent = dirname(outputPath);
+  // The host chooses an already-existing ordinary local directory. Do not
+  // follow symlinked destination components or create a missing directory.
+  // This is a trusted local filesystem operation, not a hostile-race sandbox.
+  try {
+    if (await realpath(parent) !== parent || !(await lstat(parent)).isDirectory()) return reject('destination-parent-not-canonical-directory');
+    try { await lstat(outputPath); return reject('destination-exists'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  } catch (error) { return reject('destination-parent-unavailable', String(error.code || error.message)); }
+  let inspection, material;
+  try {
+    if (!/\.zip$/i.test(carrier) || !(await lstat(resolve(carrier))).isFile()) return reject('carrier-must-be-regular-zip');
+    material = await loadNodePortableInput([resolve(carrier)], { maxFiles: 10000, maxTextBytes: 16 * 1024 * 1024 });
+    inspection = inspectHandoffPackageV1(material);
+  } catch (error) { return reject('carrier-read-failed', String(error?.message || error)); }
+  if (inspection.status !== 'valid' || (material.findings || []).some(f => f.severity === 'error')) return reject('carrier-unqualified');
+  const member = exactCarriedMember(inspection.workspaceByteProvider, focus, '');
+  const workspace = member && inspection.workspaces.find(w => w.workspaceId === member.workspaceId && w.bindingState === 'verified');
+  if (!member || !workspace) return reject('exact-carried-member-unqualified');
+  const bytes = Buffer.from(member.data);
+  const digest = data => createHash('sha256').update(data).digest('hex');
+  if (bytes.length !== member.bytes || digest(bytes) !== member.sha256) return reject('member-integrity-mismatch');
+  if (input.expectedSha256 !== undefined && String(input.expectedSha256) !== member.sha256) return reject('expected-member-sha256-mismatch');
+  // Stage and verify the bytes before publishing via an exclusive hard link.
+  // link() never replaces an existing destination, including a symlink.
+  // If the filesystem cannot support this safe publication, fail closed.
+  let staging = '', published = false, failure = null, cleanup = null;
+  try {
+    staging = await mkdtemp(join(parent, '.tiinex-member-'));
+    const staged = join(staging, 'payload');
+    await writeFile(staged, bytes, { flag: 'wx', mode: 0o600 });
+    const written = await readFile(staged);
+    if (written.length !== bytes.length || digest(written) !== member.sha256) throw Error('staged-member-integrity-mismatch');
+    if (await realpath(parent) !== parent) throw Error('destination-parent-changed');
+    await link(staged, outputPath);
+    published = true;
+  } catch (error) { failure = String(error.code || error.message); }
+  finally {
+    if (staging) try { await rm(staging, { recursive: true, force: true }); } catch (error) { cleanup = String(error.code || error.message); }
+  }
+  if (!published) return { ...reject(failure === 'EEXIST' ? 'destination-exists' : 'local-output-failed', failure), ...(cleanup ? { stagingCleanup: 'failed', stagingPath: staging, cleanup } : {}) };
+  return { schema, status: 'ready', source: { carrier: resolve(carrier), focusArg: focus, workspaceId: member.workspaceId, workspaceRelativePath: member.workspaceRelativePath, archiveSha256: workspace.archiveSha256, sha256: member.sha256, bytes: bytes.length }, output: { path: outputPath, bytes: bytes.length, sha256: member.sha256, status: 'written-exact-local-copy' }, ...(cleanup ? { stagingCleanup: 'failed', stagingPath: staging, cleanup } : {}), boundary: 'Exact carried member copy only. No semantic qualification, applicability, currentness, execution, canonical source change, Role/Task assignment, or remote mutation. Local destination is explicitly selected; the copy is not a new qualified artifact or Workspace.' };
+}
 
 // A bounded, read-only composition of existing qualified carrier and lineage providers.
 // An eligible topology leaf is NOT automatically an active/current work frontier.
@@ -22,11 +79,29 @@ export async function discoverCarrierFrontier(input = {}) {
   const carrier = String(input.carrier || input.package || '').trim();
   if (!carrier) return blocked('carrier-path-required');
   const view = String(input.view || 'frontier');
-  if (!DISCOVERY_VIEWS.has(view)) return blocked('view-invalid', 'Expected --view frontier|inventory|members.');
+  if (!DISCOVERY_VIEWS.has(view)) return blocked('view-invalid', 'Expected --view frontier|inventory|members|search|focus.');
   const scope = input.scope === undefined || input.scope === '' ? (view === 'members' ? 'all' : 'topics') : String(input.scope);
   if (scope !== 'topics' && scope !== 'all') return blocked('scope-invalid', 'Expected --scope topics|all.');
   const query = String(input.query || '').trim().toLowerCase();
-  if (query && view !== 'members') return blocked('query-requires-members-view', 'Path substring queries apply only to --view members.');
+  // Optional exact-member guards bind a subsequent focus to a previously
+  // observed search source. Do not silently ignore them on another view.
+  const expectedMember = input.expectedSha256;
+  const expectedArchive = input.expectedArchiveSha256;
+  if (expectedMember !== undefined || expectedArchive !== undefined) {
+    if (view !== 'focus') return blocked('expected-digest-requires-focus-view');
+    if ([expectedMember, expectedArchive].some(value => value !== undefined && !/^[0-9a-f]{64}$/.test(String(value)))) return blocked('expected-digest-invalid');
+  }
+  const kindFilter = String(input.kind || '').trim();
+  if (kindFilter && !CANDIDATE_KINDS.has(kindFilter)) return blocked('kind-invalid', 'Expected a known schema-derived candidate kind.');
+  if (query && view !== 'members' && view !== 'search') return blocked('query-requires-members-view', 'Use --view members for ordinary path substrings, or --view search for text navigation over carried typed artifacts.');
+  if (view === 'focus') {
+    if (!String(input.focus || '').trim()) return blocked('focus-view-requires-exact-focus', 'Select --focus <workspace/path>.');
+    if (input.query || input.kind || input.cursor || input.full || input.limit !== undefined || input.processTopology || input.contextSource || input.compareCarrier) return blocked('focus-view-incompatible', 'Use a separate inventory, search, Process topology or comparison view. Focus has an exact coordinate and optional depth/read.');
+  }
+  if (view === 'search') {
+    if (!query || !/[a-z0-9]/i.test(query.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')) || query.length > 256) return blocked('search-query-invalid', 'Supply a nonempty supported textual query of at most 256 characters. The shared lexical search normalizes Latin letters and numbers.');
+    if (input.focus || input.readContent || input.processTopology || input.contextSource || input.depth !== undefined || input.full) return blocked('search-view-incompatible', 'Use bounded search pages and a separate exact focus read or comparison.');
+  }
   if (view === 'members' && (input.focus || input.kind || input.readContent || input.processTopology || input.contextSource || input.depth !== undefined || input.compareCarrier)) return blocked('members-view-incompatible', 'Use a separate exact focus read or lineage query for these options.');
   if (input.contextSource && !input.processTopology) return blocked('context-source-requires-process-topology', 'Use --context-source only together with --focus <qualified-process-path> --process-topology.');
   if (input.processTopology && !String(input.focus || '').trim()) return blocked('process-topology-requires-focus', 'Use --focus <qualified-process-path> with --process-topology.');
@@ -37,12 +112,27 @@ export async function discoverCarrierFrontier(input = {}) {
   if (input.full === true && input.cursor) return blocked('cursor-with-full-invalid', 'Choose either --full or a cursor-paginated view.');
   const focus = String(input.focus || '').trim();
   const workspaceFilter = String(input.workspace || '').trim();
-  const kindFilter = String(input.kind || '').trim();
-  if (kindFilter && !CANDIDATE_KINDS.has(kindFilter)) return blocked('kind-invalid', 'Expected a known schema-derived candidate kind.');
-  const requestedDepth = input.depth === undefined || input.depth === '' ? 2 : Number(input.depth);
+  const requestedDepth = input.depth === undefined || input.depth === '' ? (view === 'focus' ? 1 : 2) : Number(input.depth);
   if (!Number.isSafeInteger(requestedDepth) || requestedDepth < 1 || requestedDepth > 4) return blocked('depth-invalid', 'Expected --depth integer from 1 to 4.');
   if (input.depth !== undefined && !focus) return blocked('depth-requires-focus', 'Use --depth with --focus.');
   const compareCarrier = String(input.compareCarrier || '').trim();
+  if (view === 'search' && compareCarrier) {
+    if (input.cursor) return blocked('paired-search-cursor-invalid', 'Page either exact source separately using its own returned cursor.');
+    if (resolve(carrier) === resolve(compareCarrier)) return blocked('paired-search-requires-distinct-carrier-paths');
+    // Two independently inspected corpora; do not union records with identical
+    // Workspace IDs, path coordinates or artifact identities. No common base,
+    // relative recency, matching subjects or semantic merge is implied.
+    const common = { ...input, compareCarrier: undefined, cursor: undefined };
+    const left = await discoverCarrierFrontier({ ...common, carrier });
+    const right = await discoverCarrierFrontier({ ...common, carrier: compareCarrier });
+    if (left.status === 'blocked' || right.status === 'blocked') {
+      return { ...blocked('paired-search-source-unqualified', 'Both independent source queries must qualify. A blocked source is not an empty match.'), view: 'search', mode: 'paired-independent-carriers', sources: [{side:'left',carrier:resolve(carrier),status:left.status,reason:left.reason || null},{side:'right',carrier:resolve(compareCarrier),status:right.status,reason:right.reason || null}] };
+    }
+    return { schema: CARRIER_FRONTIER_DISCOVERY_SCHEMA_ID,
+      status: [left,right].some(value => value.status !== 'ready') ? 'ready-with-bounded-lineage-findings' : 'ready', view:'search', mode:'paired-independent-carriers', query,
+      sources:[{side:'left',...left},{side:'right',...right}],
+      boundary:'Separate qualified lexical navigation. The same Workspace ID or path across sources does not identify a shared artifact, ancestor, equivalent knowledge, or winner. Limit is per source; continue pagination separately. Read source-bound exact focus and decide semantic ownership, equivalence and conflicts independently. No merge, authority, mutation or semantic acceptance.' };
+  }
   let material;
   try {
     material = await loadNodePortableInput([resolve(carrier)], { maxFiles: 10000, maxTextBytes: 16 * 1024 * 1024 });
@@ -87,6 +177,7 @@ export async function discoverCarrierFrontier(input = {}) {
   };
   const parsed = normalizePortableInput({ files });
   const projection = projectPortableLineageOperativeState({ records: parsed.records, findings: parsed.findings });
+  if (view === 'search') return projectCarriedArtifactSearch({ carrier, parsed, projection, inspection, workspaceCounts, scope, workspaceFilter, kindFilter, query, limit, cursor: input.cursor });
   const recordsByPath = new Map(parsed.records.map((record) => [record.path, record]));
   const sourceBytesByPath = new Map(files.map((file) => [file.path, file.content]));
   const leafNodes = projection.nodes.filter((node) => node.topology.leaf);
@@ -183,6 +274,10 @@ export async function discoverCarrierFrontier(input = {}) {
   // read only, resolve their bytes from the same verified Workspace provider;
   // never widen the lineage input or let a plain file substitute for a typed
   // Process/relationship focus. Exact paths do not accept provider aliases.
+  const selectedMember = view === 'focus' ? exactCarriedMember(inspection.workspaceByteProvider, focus, workspaceFilter) : null;
+  if (view === 'focus' && !selectedMember) return blocked('focus-view-member-unqualified', 'Select an exact carried Workspace/member coordinate.');
+  if (selectedMember && expectedMember !== undefined && selectedMember.sha256 !== expectedMember) return blocked('expected-member-sha256-mismatch');
+  if (selectedMember && expectedArchive !== undefined && inspection.workspaces.find(w => w.workspaceId === selectedMember.workspaceId)?.archiveSha256 !== expectedArchive) return blocked('expected-archive-sha256-mismatch');
   const ordinaryMember = input.readContent && !input.processTopology && input.depth === undefined &&
     !focus.endsWith('.trace.md') && !focus.endsWith('.workspace.md')
     ? exactCarriedMember(inspection.workspaceByteProvider, focus, workspaceFilter) : null;
@@ -270,6 +365,31 @@ export async function discoverCarrierFrontier(input = {}) {
   const focusIntegrityFindings = focusNeighborhood ? mismatches.filter((finding) => focusedNodePaths.has(finding.nodeId))
     .map((finding) => ({ code: finding.code, nodeId: finding.nodeId, target: finding.target, severity: finding.severity,
       triage: 'requires-exact-parent-material-and-lineage-review; not automatically a current-work blocker' })) : null;
+  if (view === 'focus') {
+    const focusNode = projection.nodes.find(node => node.path === focus);
+    if (!ordinaryMember && (!focusNode || !focusedRecord || !focusNeighborhood?.nodes?.some(node => node.path === focus))) return blocked('focus-view-typed-record-unqualified');
+    const workspace = inspection.workspaces.find(w => w.workspaceId === selectedMember.workspaceId);
+    const related = new Set([focus,...focusedNodePaths]);
+    const relevantMaterialFindings = materialFindings.filter(f => related.has(f.nodeId) || related.has(f.path) || related.has(f.target));
+    return {
+      schema: CARRIER_FRONTIER_DISCOVERY_SCHEMA_ID, status: mismatches.length || materialFindings.length ? 'ready-with-bounded-lineage-findings' : 'ready', view, scope,
+      selected: {
+        workspaceId: selectedMember.workspaceId, path: selectedMember.workspaceRelativePath, focusArg: focus, archiveSha256: workspace.archiveSha256, sha256: selectedMember.sha256, bytes: selectedMember.bytes,
+        materialKind: ordinaryMember ? 'ordinary-workspace-member' : 'typed-carried-artifact',
+        ...(focusNode ? {schemaId: focusNode.schemaId, title: focusNode.title, createdAt: String(focusedRecord.currentCreatedAt || ''), topology: focusNode.topology.role, currentness: focusNode.currentness.state, lifecycle: focusNode.lifecycle.state} : {})
+      },
+      focus: focusNeighborhood ? {
+        status: focusNeighborhood.status, depth: requestedDepth, summary: focusNeighborhood.summary,
+        nodes: (focusNeighborhood.nodes || []).map(({id,path,title,schemaId})=>({id,path,title,schemaId})),
+        edges: (focusNeighborhood.edges || []).map(({kind,semanticCategory,from,to,declaredBy,reference,declaration,resolution,qualification})=>({kind,semanticCategory,from,to,declaredBy,reference,declaration,resolution,qualification})),
+        findings: focusNeighborhood.findings, parentIntegrityFindings: focusIntegrityFindings
+      } : null,
+      sourceRead, entryMethodLens, focusedSchemaContinuity,
+      integrity: { parentIntegrityMismatches: mismatches.length, materialErrors: materialFindings.length, focusedMaterialFindings: relevantMaterialFindings, otherMaterialErrors: materialFindings.length-relevantMaterialFindings.length, otherParentIntegrityMismatches: mismatches.length-(focusIntegrityFindings?.length || 0) },
+      navigation: { moreRelatedContext: '--view focus --focus <exact-workspace/path> --depth <1..4> [--read-content]', fullExistingProjection: '--focus <exact-workspace/path> --read-content', schemaGuide: focusNode ? `schema-guide --schema ${focusNode.schemaId} --task read --brief` : null, schemaGuideBoundary: 'Schema identity is the carried artifact declaration. A selected runtime guide may differ from a historical reference; qualify exact schema material before authoring or revising.' },
+      boundaries: { carrier: 'Verified exact carried Workspace member; only selected relation neighborhood and global integrity counts, not full inventory or currentness.', semantics: 'Explicit loaded relations, not inferred semantic owners or applicable Tasks/Processes. Ordinary members have no lineage. Exact read is source material, not proof of truth or authority.', omissions: 'Unrelated frontier feed and broad topology are omitted; non-focused errors remain counted. Use existing inventory/full projection for detail. Depth is bounded; missing edges are not global absence.' }
+    };
+  }
   const result = {
     schema: CARRIER_FRONTIER_DISCOVERY_SCHEMA_ID,
     status: mismatches.length || materialFindings.length ? 'ready-with-bounded-lineage-findings' : 'ready',
@@ -388,6 +508,53 @@ export async function discoverCarrierFrontier(input = {}) {
   };
 }
 
+// Reuse the loaded-lineage lexical search on the already verified carried
+// Workspace snapshot, not outer transport records or unqualified local files.
+// This is navigation, not a semantic search/authority decision. Exact reads
+// remain separate and pagination is bound to the selected archive identities.
+function projectCarriedArtifactSearch({ carrier, parsed, projection, inspection, workspaceCounts, scope, workspaceFilter, kindFilter, query, limit, cursor }) {
+  const nodes = new Map(projection.nodes.map(node => [node.path, node]));
+  const records = parsed.records.filter(record => {
+    const path = String(record.path || '');
+    const node = nodes.get(path);
+    return node && (!workspaceFilter || path.startsWith(`${workspaceFilter}/`)) &&
+      (scope === 'all' || path.includes('/.topics/')) && (!kindFilter || artifactKind(node.schemaId) === kindFilter);
+  });
+  const fingerprint = createHash('sha256').update(JSON.stringify({ version: 1, view: 'search', scope, workspaceFilter, kindFilter, query,
+    snapshots: inspection.workspaces.map(w => [w.workspaceId,w.archiveSha256]).sort((a,b) => a[0].localeCompare(b[0])) })).digest('hex');
+  const requestedCursor = String(cursor || '').trim();
+  const state = requestedCursor ? decodeFrontierCursor(requestedCursor) : {offset: 0, fingerprint};
+  if (!state || state.fingerprint !== fingerprint || !Number.isSafeInteger(state.offset) || state.offset < 0 || state.offset > records.length) return blocked('cursor-invalid-or-stale', 'Use the next cursor from the same carried artifact query.');
+  const result = searchPortableLineage({records, query, filters: {searchFields: ['title','summary','path','body'], limit, offset: state.offset}});
+  if (requestedCursor && state.offset >= result.page.total) return blocked('cursor-invalid-or-stale', 'Use the next cursor from the same carried artifact query.');
+  const candidates = result.matches.map(match => {
+    const node = nodes.get(match.path);
+    const member = exactCarriedMember(inspection.workspaceByteProvider, match.path, workspaceFilter);
+    if (!member || !node) return null;
+    return {workspaceId: member.workspaceId, path: member.workspaceRelativePath, focusArg: match.path,
+      schemaId: node.schemaId, title: String(match.title || '').slice(0,200), summary: String(match.summary || '').slice(0,280),
+      artifactKind: artifactKind(node.schemaId), topology: node.topology.role, currentness: node.currentness.state,
+      sha256: member.sha256, bytes: member.bytes, lexicalScore: match.score};
+  });
+  if (candidates.some(x => !x)) return blocked('search-member-binding-unqualified', 'One or more search results have no exact qualified carried member.');
+  const mismatches = (projection.findings || []).filter(f => f.code === 'lineage.parent.integrityMismatch');
+  const materialErrors = (projection.findings || []).filter(f => f.severity === 'error');
+  const next = state.offset + candidates.length;
+  return { schema: CARRIER_FRONTIER_DISCOVERY_SCHEMA_ID, status: mismatches.length || materialErrors.length ? 'ready-with-bounded-lineage-findings' : 'ready', view: 'search', scope, query,
+    summary: {qualifiedWorkspaces: workspaceCounts.length, eligibleTypedRecords: records.length, matchingTypedRecords: result.page.total, shown: candidates.length,
+      parentIntegrityMismatches: mismatches.length, materialErrors: materialErrors.length},
+    feed: {view:'search', ordering:'shared-lineage-lexical-score-then-exact-path', total:result.page.total, offset:state.offset, limit, returned:candidates.length,
+      hasMore: next < result.page.total, nextCursor: next < result.page.total ? encodeFrontierCursor({offset:next,fingerprint}) : null,
+      filter: {workspace:workspaceFilter || null,kind:kindFilter || null,query},
+      interpretation:'Lexical navigation over loaded typed carried records; score is not semantic relevance or truth. Empty matches do not establish global absence.'},
+    sourceBinding: { carrier: resolve(carrier), workspaces: inspection.workspaces.filter(w => !workspaceFilter || w.workspaceId === workspaceFilter).map(w => ({workspaceId:w.workspaceId, archiveSha256:w.archiveSha256})), boundary:'Exact qualified snapshot identities for this separate source. Use both the member and selected Workspace archive digest on subsequent focus reads.' },
+    candidates, integrityFindings: [...mismatches, ...materialErrors.filter(f => !mismatches.includes(f))].slice(0,10),
+    boundaries:{carrier:'Verified carried Workspace byte bindings only; not outer transport, ordinary members, external sources or currentness.',
+      source:'Read-only shared search-lineage lexical matching over title, summary, path and markdown; candidate titles/summaries are bounded navigation metadata, not evidence excerpts.',
+      semantics:'No semantic interpretation, applicability, authority, acceptance, or inference of absence from unmatched words.',
+      exactRead:'Use --view focus --focus <candidate.focusArg> --read-content for exact readable source and selected relation context, or materialize-carried-member for an explicit new local copy.'}};
+}
+
 // A separate bounded view of ordinary members. No semantic nodes, content
 // matching, authority inference or broad extraction. The cursor binds the
 // selected carried byte identities as well as the filters and ordering.
@@ -407,7 +574,7 @@ function projectOrdinaryMembers({ ordinaryMembers, workspaceCounts, scope, works
     summary: { qualifiedWorkspaces: workspaceCounts.length, scopedOrdinaryMembers: scoped.length, matchingOrdinaryMembers: candidates.length, shown: page.length },
     feed: { view: 'members', ordering: 'workspace-and-path', total: candidates.length, offset, returned: page.length, hasMore: next < candidates.length, nextCursor: next < candidates.length ? encodeFrontierCursor({offset: next, fingerprint}) : null, filter: {workspace: workspaceFilter || null, pathSubstring: query || null}, interpretation: 'Path metadata only. Unfiltered coverage concerns carried ordinary members, not semantic artifacts or unavailable external files; an empty filtered match is not global absence.' },
     candidates: page,
-    boundaries: { carrier: 'Verified carried Workspace byte bindings only; not a full external source inventory.', source: 'read-only, metadata only; no ordinary content read or Workspace extraction', semantics: 'Ordinary members are not lineage nodes, schema-qualified artifacts, accepted deliverables, currentness or authority.', exactRead: 'Use a separate --focus <workspace/path> --read-content --brief for lossless bounded UTF-8 members. Binary or oversized members require a separately qualified access path.' }
+    boundaries: { carrier: 'Verified carried Workspace byte bindings only; not a full external source inventory.', source: 'read-only, metadata only; no ordinary content read or Workspace extraction', semantics: 'Ordinary members are not lineage nodes, schema-qualified artifacts, accepted deliverables, currentness or authority.', exactRead: 'Use a separate --view focus --focus <workspace/path> --read-content for lossless bounded UTF-8 members.', localCopy: 'Use materialize-carried-member <carrier> --focus <exact workspace/path> --output <new local file> [--expected-sha256 <member SHA-256>] for a byte-exact local copy, including binary or oversized text. Explicit new destination only; never executed.' }
   };
 }
 
@@ -635,7 +802,7 @@ function projectCarriedProcessAndTransitionAvailability(nodes, sourceBytesByPath
       processInventory: '--view inventory --kind process --brief',
       transitionDefinitionInventory: '--view inventory --kind transition-definition --brief',
       processGraph: '--focus <exact-process-focusArg> --process-topology --brief',
-      exactSource: '--focus <exact-qualified-focusArg> --read-content --brief'
+      exactSource: '--view focus --focus <exact-qualified-focusArg> --read-content'
     },
     boundary: 'Schema-typed presence from exact carried bytes only. Definitions may be outside Process ancestry, including embedded schema directories. No applicability, currentness, invocation, Parent execution order or action authority follows from discovery.'
   };

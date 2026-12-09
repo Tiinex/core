@@ -1,4 +1,5 @@
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { sha256Hex } from '../../../../export/package.bytes.js';
+import { access, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { prepareNodeHandoffManufacturingInput } from '../node/handoff.manufacture.js';
 import { prepareNodeWorkspaceCarrierManufacturingInput } from '../node/workspaceCarrier.manufacture.js';
@@ -9,7 +10,7 @@ import { handoffPackageV1ZipBytes } from '../../handoff/handoffPackageV1.zip.js'
 import { inspectHandoffPackageV1 } from '../../handoff/handoffPackageV1.inspect.js';
 import { allocateHandoffCarrierMajor, carrierLineageFromCliParent, initialHandoffCarrierLineage, normalizeHandoffCarrierLineage, normalizeHandoffCarrierPrefix, parentHandoffCarrierLineageFromBundle, parentHandoffCarrierProfileFromBundle } from '../../handoff/carrierLineage.js';
 import { projectHandoffCarrierMajorAllocation } from '../../handoff/carrierMajorAllocation.js';
-import { loadNodePortableInput } from '../../input/node.input.js';
+import { loadNodePortableInput, loadNodePortableZipInputBytes } from '../../input/node.input.js';
 import { resolveHandoffSiblingAllocation } from './cli.handoff-sibling-allocation.js';
 import { normalizeHandoffCarrierProfile } from '../../handoff/carrierProfile.js';
 
@@ -92,6 +93,7 @@ export async function prepareHandoffManufactureCliCommand(parsed = {}, runtime =
   const parentPackagePath = String(flags['package-parent'] || '').trim();
   let packageParentBundle = null;
   let packageParentSha256 = '';
+  let predecessorWorkspaceSnapshots = [];
   const requestedCarrierPrefix = normalizeHandoffCarrierPrefix(flags['carrier-prefix'] || '');
   let carrierLineage = initialHandoffCarrierLineage(requestedCarrierPrefix);
   let inheritedCarrierProfile = normalizeHandoffCarrierProfile(null);
@@ -110,6 +112,7 @@ export async function prepareHandoffManufactureCliCommand(parsed = {}, runtime =
     if (parentInspection.status !== 'valid' && legacyCarrierParent.state !== 'qualified') throw new Error('portable.cli.handoff-carrier.package-parent.invalid');
     const carrierParentInspection = parentInspection.status === 'valid' ? parentInspection : legacyCarrierParent.allocationInspection;
     packageParentBundle = parentBundle;
+    predecessorWorkspaceSnapshots = projectQualifiedPredecessorSnapshots(parentInspection);
     inheritedCarrierProfile = parentHandoffCarrierProfileFromBundle(parentBundle);
     const parentLineage = carrierParentInspection.carrierProjection?.lineage || carrierParentInspection.rootArtifact?.carrierLineage || null;
     const provisionalLineage = carrierLineageFromCliParent({
@@ -218,6 +221,7 @@ export async function prepareHandoffManufactureCliCommand(parsed = {}, runtime =
     carrierAllocation,
     carrierProfile,
     packageParentBundle,
+    predecessorWorkspaceSnapshots,
     packageParentPath: parentPackagePath ? path.resolve(parentPackagePath) : '',
     packageParentSha256,
     packageParentRoutePointer: continuationState.selectedRoutePointer || flags['package-parent-route-pointer'] || '',
@@ -291,21 +295,35 @@ async function prepareWorkspaceCarrierCliCommand(flags = {}, workspaceRoot = '.'
   const additionalWorkspaces = [...splitFlag(flags['additional-workspaces']), ...descriptorArray(workspaceDescriptorValue, 'workspaces')];
   const verifyRoundtrip = !flags['no-roundtrip'];
   const parentPackagePath = String(flags['package-parent'] || '').trim();
+  if (flags['package-parent-workspaces'] === true) throw new Error('portable.cli.workspace-carrier.package-parent-workspaces.value-required');
+  const packageParentWorkspaceIds = splitFlag(flags['package-parent-workspaces']);
+  const packageParentWorkspaceAliases = await readOptionalJson(flags['package-parent-workspace-aliases']);
+  if ((packageParentWorkspaceIds.length || flags['package-parent-workspace-aliases']) && !parentPackagePath) throw new Error('portable.cli.workspace-carrier.package-parent.required');
+  let packageParentBundle = null;
+  let packageParentSha256 = '';
   const explicitNewRoot = flags['new-root'] === true;
   const explicitMajor = flags['package-major'] === true;
   if (parentPackagePath && explicitNewRoot) throw new Error('portable.cli.workspace-carrier.root-parent.conflict');
   if (explicitMajor && explicitNewRoot) throw new Error('portable.cli.workspace-carrier.major-root.conflict');
   if (!parentPackagePath && !explicitNewRoot && !explicitMajor) throw new Error('portable.cli.workspace-carrier.root-intent.required');
+  const explicitSibling = flags['package-sibling-index'];
+  if (explicitSibling !== undefined && (!parentPackagePath || explicitMajor || explicitNewRoot)) throw new Error('portable.cli.workspace-carrier.sibling-index.requires-progression-parent');
+  if (explicitSibling !== undefined && !/^[1-9]\d{0,5}$/.test(String(explicitSibling))) throw new Error('portable.handoff-carrier-lineage.sibling-index.invalid');
   let carrierLineage = Object.freeze({ ...initialHandoffCarrierLineage(flags['carrier-prefix'] || ''), checkpointKind: 'progression', majorReason: '' });
   let inheritedCarrierProfile = normalizeHandoffCarrierProfile(null);
   let predecessorWorkspaceSnapshots = [];
   let carrierAllocation = Object.freeze({ state: explicitMajor ? 'unresolved' : explicitNewRoot ? 'root' : 'qualified', allocationMode: explicitMajor ? 'pending-prefix-major' : explicitNewRoot ? 'initial-root' : 'parent-continuation', siblingIndex: null, provenance: Object.freeze({ basis: explicitMajor ? 'pending-prefix-major' : explicitNewRoot ? 'initial-carrier-root' : 'explicit-carrier-parent' }) });
   if (parentPackagePath) {
     const resolvedParent = path.resolve(parentPackagePath);
-    const parentBytes = new Uint8Array(await readFile(resolvedParent));
-    const parentBundle = await loadNodePortableInput([resolvedParent], { maxFiles: flags['max-files'], maxTextBytes: flags['max-text-bytes'] });
+    const sourceInfo = await lstat(resolvedParent);
+    if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink()) throw new Error('portable.cli.workspace-carrier.package-parent.not-regular-file');
+    const parentBytes = await readFile(resolvedParent);
+    const parentBundle = await loadNodePortableZipInputBytes(resolvedParent, parentBytes, { maxFiles: flags['max-files'], maxTextBytes: flags['max-text-bytes'] });
     const parentInspection = inspectHandoffPackageV1(parentBundle);
-    if (parentInspection.status === 'valid') predecessorWorkspaceSnapshots = (parentInspection.workspaces || []).map((item) => ({ id: String(item.workspaceId || ''), sha256: String(item.archiveSha256 || '') })).filter((item) => item.id);
+    packageParentBundle = parentBundle;
+    packageParentSha256 = sha256Hex(parentBytes);
+    predecessorWorkspaceSnapshots = projectQualifiedPredecessorSnapshots(parentInspection);
+    if (explicitSibling !== undefined && (parentInspection.status !== 'valid' || parentInspection.carrierProjection?.mode !== 'workspace' || (parentInspection.routes || []).length !== 0)) throw new Error('portable.cli.workspace-carrier.sibling-index.requires-qualified-pointerless-parent');
     inheritedCarrierProfile = parentHandoffCarrierProfileFromBundle(parentBundle);
     const parentLineage = parentHandoffCarrierLineageFromBundle(parentBundle, { packageSha256: '', packageFilename: path.basename(resolvedParent) });
     if (explicitMajor) {
@@ -338,8 +356,9 @@ async function prepareWorkspaceCarrierCliCommand(flags = {}, workspaceRoot = '.'
         parentBytes,
         qualifiedParentLineage: parentLineage,
         major: false,
-        siblingIndex: 1
+        siblingIndex: explicitSibling === undefined ? 1 : Number(explicitSibling)
       });
+      carrierAllocation = Object.freeze({ state: 'qualified', allocationMode: explicitSibling === undefined ? 'parent-continuation' : 'explicit-pointerless-sibling', siblingIndex: explicitSibling === undefined ? 1 : Number(explicitSibling), childDimension: carrierLineage.dimension, provenance: Object.freeze({ basis: explicitSibling === undefined ? 'explicit-carrier-parent' : 'caller-declared-pointerless-sibling', parentPackagePath: resolvedParent, parentDimension: parentLineage.dimension, parentPackageSha256: packageParentSha256 }), boundary: 'Explicit pointerless allocation is local to the exact parent and caller-selected Workspace scope; it is not a global reservation, semantic Handoff route, or proof of aggregate sibling coverage. Divergent bytes at the same output path remain blocked.' });
     }
   } else if (explicitMajor) {
     const requestedPrefix = normalizeHandoffCarrierPrefix(flags['carrier-prefix'] || '');
@@ -363,6 +382,11 @@ async function prepareWorkspaceCarrierCliCommand(flags = {}, workspaceRoot = '.'
     workspaceRoot,
     additionalWorkspaces,
     predecessorWorkspaceSnapshots,
+    packageParentBundle,
+    packageParentPath: parentPackagePath ? path.resolve(parentPackagePath) : '',
+    packageParentSha256,
+    packageParentWorkspaceIds,
+    packageParentWorkspaceAliases,
     workspaceId: flags['workspace-id'] || '',
     workspaceTitle: flags['workspace-title'] || flags.title || '',
     workspaceTargetPath: flags['workspace-target'] || flags['workspace-artifact'] || '',
@@ -399,6 +423,41 @@ async function prepareBootstrapCarrierCliCommand(flags = {}, runtime = {}) {
     carrierLineage: Object.freeze({ ...initialHandoffCarrierLineage(), checkpointKind: 'progression', majorReason: '' }), carrierProfile
   }, runtime);
   return { input, options: { verifyRoundtrip, packageInput: { builtAt: flags['built-at'] || undefined } } };
+}
+
+function projectQualifiedPredecessorSnapshots(inspection = {}) {
+  if (inspection.status !== 'valid') return Object.freeze([]);
+  return Object.freeze((inspection.workspaces || []).filter(item => item.workspaceId && item.archive?.state === 'qualified').map(item => Object.freeze({
+    id: String(item.workspaceId), sha256: String(item.archiveSha256 || ''),
+    entries: Object.freeze((item.archive.entries || []).map(entry => Object.freeze({ path: String(entry.path), sha256: String(entry.sha256) })))
+  })));
+}
+
+// A Workspace id alone does not demonstrate that a revised snapshot retains
+// the earlier working set. Report exact path-set changes without interpreting
+// domain deletion, replacement, retirement or acceptance.
+function projectPredecessorMemberReview(predecessors = [], emitted = []) {
+  const byId = new Map(emitted.map(item => [String(item.workspaceId || ''), item]));
+  const revisions = [];
+  for (const prior of predecessors) {
+    const next = byId.get(prior.id);
+    if (!next || (prior.sha256 && prior.sha256 === next.archiveSha256)) continue;
+    if (!Array.isArray(prior.entries) || next.archive?.state !== 'qualified' || !Array.isArray(next.archive.entries)) {
+      revisions.push(Object.freeze({ workspaceId: prior.id, state: 'member-comparison-unavailable' }));
+      continue;
+    }
+    const before = new Map(prior.entries.map(e => [e.path, e.sha256]));
+    const after = new Map(next.archive.entries.map(e => [e.path, e.sha256]));
+    const removed = [...before.keys()].filter(p => !after.has(p)).sort();
+    const added = [...after.keys()].filter(p => !before.has(p));
+    const modified = [...before.keys()].filter(p => after.has(p) && before.get(p) !== after.get(p));
+    revisions.push(Object.freeze({ workspaceId: prior.id, state: removed.length ? 'member-removal-needs-disposition' : 'compared-no-member-removal', previousEntryCount: before.size, emittedEntryCount: after.size, removedMemberCount: removed.length, removedMemberPaths: Object.freeze(removed.slice(0, 20)), removedMemberPathsOmitted: Math.max(0, removed.length - 20), addedMemberCount: added.length, modifiedMemberCount: modified.length, unchangedMemberCount: before.size - removed.length - modified.length }));
+  }
+  const missing = predecessors.filter(item => !byId.has(item.id)).map(item => item.id);
+  const losses = revisions.filter(item => item.state === 'member-removal-needs-disposition').map(item => item.workspaceId);
+  const unavailable = revisions.filter(item => item.state === 'member-comparison-unavailable').map(item => item.workspaceId);
+  const state = !predecessors.length ? 'no-qualified-predecessor-snapshot-evidence' : missing.length || losses.length ? 'coverage-contraction-needs-disposition' : unavailable.length ? 'member-comparison-incomplete' : 'no-member-removals-observed';
+  return Object.freeze({ state, missingWorkspaceIds: Object.freeze(missing), memberRemovalWorkspaceIds: Object.freeze(losses), unreviewedRevisionWorkspaceIds: Object.freeze(unavailable), revisedWorkspaces: Object.freeze(revisions), boundary: 'Exact immediate-predecessor archive path and byte comparison only; deliberate deletion, retirement or replacement requires domain disposition, and a partial predecessor cannot establish an earlier complete recovery floor.' });
 }
 
 export function summarizeHandoffManufactureCliOutput(result = {}, writeReceipt = {}, humanOutput = null, transportTextReceipt = null) {
@@ -488,9 +547,10 @@ export function summarizeHandoffManufactureCliOutput(result = {}, writeReceipt =
         newWorkspaceIds: Object.freeze(newWorkspaceIds),
         boundary: 'This is a mechanical comparison of complete qualified Workspace snapshots by ID and archive SHA against the explicit carrier parent. Missing does not prove relevance; matching an ID does not prove semantic sufficiency, and an independent --new-root has no predecessor relation to compare. Review relevance before excluding a received Workspace.'
       }),
+      predecessorMemberReview: projectPredecessorMemberReview(predecessorSnapshots, emittedSnapshots),
       trigger: 'before-declaring-a-checkpoint-content-complete-or-delivering-for-independent-continuation',
       check: 'From the position of a fresh recipient with only this ZIP, list the exact source Workspace snapshots and ordinary files needed to reproduce or verify the newly recorded work. Compare each dependency with the snapshots actually carried; include missing qualified source Workspaces explicitly or disclose the missing dependency before claiming complete continuity.',
-      manufactureOptions: 'For a pointerless Workspace carrier, use explicit additional Workspace roots/targets (for example --workspace-roots with exact qualified snapshots); --package-parent establishes intended carrier lineage, not automatic source inclusion. Keep original snapshots immutable.',
+      manufactureOptions: 'For a pointerless Workspace carrier, use --package-parent-workspaces <id,...|all> to explicitly reuse complete qualified parent snapshots, or supply additional exact Workspace roots/targets via --workspace-roots. --package-parent establishes intended carrier lineage, not automatic source inclusion. Keep original snapshots immutable. Bounded parent representations cannot be promoted to complete snapshots.',
       boundary: 'Preflight, package inspection and roundtrip establish the packaged representation, not completeness against undeclared external dependencies. Do not infer missing dependencies or copy all parent Workspaces indiscriminately; user-approved scope, confidentiality, ownership and actual work relevance govern inclusion.'
     }),
     carrierProjection: Object.freeze({

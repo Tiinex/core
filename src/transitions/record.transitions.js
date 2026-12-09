@@ -531,7 +531,7 @@ function canonicalLocalPath(value = '') {
 
 
 function slugify(value = '') {
-  return String(value || 'artifact').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 64) || 'artifact';
+  return String(value || 'artifact').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 64) || 'artifact';
 }
 
 function truncate(value = '', limit = 1800) {

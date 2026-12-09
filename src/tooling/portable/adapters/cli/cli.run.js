@@ -32,8 +32,95 @@ import {inspectPortableCrossWorkspaceClosedGraph} from '../node/lineage.crossWor
 import { readFile as readNodeFile } from 'node:fs/promises';
 import { runGitCommitProvenanceCli } from './cli.git-commit-provenance.js';
 import { runPortableAgentRoleSyncNode } from '../node/agent.roleSync.node.js';
-import { discoverCarrierFrontier } from '../node/carrierFrontier.discovery.js';
+import { discoverCarrierFrontier, materializeCarriedMember } from '../node/carrierFrontier.discovery.js';
+import { materializeCarriedWorkspace } from '../node/carriedWorkspace.materialize.js';
+import { projectPortableCliOperation } from './cli.invocation.js';
 import { projectDecisionGuidance, withDecisionGuidance, decisionGuidanceOperationSupported } from './cli.decision-guidance.js';
+
+function projectSearchContinuation(result, runtime) {
+  if (result?.view !== 'search' || result.status === 'blocked') return result;
+  if (result.mode === 'paired-independent-carriers') {
+    // Shared presentation metadata is identical on both independent reads.
+    // Keep every source's status, exact source binding, counts, hits, findings
+    // and pagination; omit only repeated invariant presentation fields.
+    const first = result.sources[0];
+    const sources = result.sources.map(source => {
+      const {schema,view,scope,query,boundaries,...side} = projectSearchContinuation(source,runtime);
+      return side;
+    });
+    return { ...result, scope:first.scope, boundaries:first.boundaries, sources };
+  }
+  const source = result.sourceBinding;
+  if (!source?.carrier) return result;
+  const filter = result.feed.filter;
+  const args = [source.carrier, '--view','search','--query',result.query,'--scope',result.scope,'--limit',String(result.feed.limit)];
+  if (filter.workspace) args.push('--workspace',filter.workspace);
+  if (filter.kind) args.push('--kind',filter.kind);
+  // Retain exact argv only. A CLI rendering, identical runtime projection and
+  // invocation for each action would cost more context without adding safety.
+  const action = (args) => ({ invocation:projectPortableCliOperation(runtime,'discover-carrier-frontier',args).invocation });
+  return { ...result, nextOperations: {
+    focus: action([source.carrier,'--view','focus','--focus','<candidate.focusArg>','--read-content','--expected-sha256','<candidate.sha256>','--expected-archive-sha256','<selected-source-workspace.archiveSha256>']),
+    nextPage: result.feed.nextCursor ? action([...args,'--cursor',result.feed.nextCursor,'--brief']) : null,
+    boundary:'Use this exact source and its matching candidate/Workspace digest. A page from one source is not a page of the other.'
+  }};
+}
+
+// A blocked request is not a successful empty inventory. Offer only an
+// explicit retry of the simple wrong-view query, retaining the actual source
+// arguments and compatible selectors. Never execute it or drop a cursor,
+// exact-read guard, Process selector, or other substantive request to repair
+// a mixed invocation. The corrected operation independently requalifies.
+function projectDiscoveryQueryRecovery(result, parsed, runtime) {
+  if (result?.status !== 'blocked' || result.reason !== 'query-requires-members-view') return result;
+  const f = parsed.flags;
+  if ((f.view && !['frontier','inventory'].includes(f.view)) ||
+      ['cursor','focus','depth','read-content','process-topology','context-source','full','expected-sha256','expected-archive-sha256'].some(k => f[k] !== undefined)) return result;
+  const carrier = String(parsed.positionals[0] || f.carrier || '').trim();
+  const query = String(f.query || '').trim();
+  if (!carrier || !query) return result;
+  if (f['compare-carrier'] !== undefined && (!String(f['compare-carrier']).trim() || path.resolve(carrier) === path.resolve(String(f['compare-carrier']).trim()))) return result;
+  if (f.limit !== undefined && (!Number.isSafeInteger(Number(f.limit)) || Number(f.limit) < 1 || Number(f.limit) > 100)) return result;
+  const common = [path.resolve(carrier)];
+  const selectors = [];
+  for (const k of ['scope','workspace','limit']) if (f[k] !== undefined) selectors.push('--'+k, f[k]);
+  const alternatives = {};
+  const make = (view, extra=[]) => ({ invocation:projectPortableCliOperation(runtime,'discover-carrier-frontier', [...common,'--view',view,'--query',query,...selectors,...extra,'--brief',...(f.compact ? ['--compact'] : [])]).invocation });
+  // Reuse the same lexical input boundary; punctuation-only ordinary path
+  // filters remain possible. A typed kind or second carrier cannot be
+  // represented by the ordinary member view, so do not suggest dropping it.
+  if (query.length <= 256 && /[a-z0-9]/i.test(query.normalize('NFKD').replace(/[\u0300-\u036f]/g,''))) {
+    const extra = [];
+    if (f.kind !== undefined) extra.push('--kind',f.kind);
+    if (f['compare-carrier'] !== undefined) extra.push('--compare-carrier',path.resolve(String(f['compare-carrier']).trim()));
+    alternatives.typedText = make('search',extra);
+  }
+  if (f.kind === undefined && f['compare-carrier'] === undefined) alternatives.ordinaryPaths = make('members');
+  if (!Object.keys(alternatives).length) return result;
+  return {...result, recovery:{state:'unexecuted-choice', alternatives,
+    boundary:'Original operation remains blocked. Choose typedText for typed artifact text, ordinaryPaths for ordinary carried file paths. Each retry independently validates the same supplied carrier and selectors; neither source qualification nor semantic intent has been inferred. Without explicit scope, typedText defaults to topics and ordinaryPaths to all. Execute the chosen invocation argv, not both automatically.'}};
+}
+
+// A reader who reaches a qualified inventory should not need to look back
+// through orientation or reconstruct the older broad exact-read command.
+// This is an additive CLI presentation, not an inventory or search change.
+function projectInventoryContinuation(result, parsed, runtime) {
+  if (!['ready','ready-with-bounded-lineage-findings'].includes(result?.status) ||
+      !['frontier','inventory','members'].includes(result.view) || parsed.flags.focus || parsed.flags['compare-carrier'] || parsed.flags['process-topology']) return result;
+  const carrier = path.resolve(String(parsed.positionals[0] || parsed.flags.carrier).trim());
+  const f = parsed.flags;
+  const action = args => ({invocation:projectPortableCliOperation(runtime,'discover-carrier-frontier',[carrier,...args]).invocation});
+  const focusArgs = ['--view','focus','--focus','<candidate.focusArg>','--read-content'];
+  if (f.workspace) focusArgs.push('--workspace',f.workspace);
+  if (result.view === 'members') focusArgs.push('--expected-sha256','<candidate.sha256>');
+  const searchArgs = ['--view','search','--query','<text>','--brief'];
+  for (const k of ['workspace','scope','kind']) if (f[k] !== undefined) searchArgs.push('--'+k,f[k]);
+  return {...result,nextOperations:{
+    ...(result.candidates?.length ? {focus:action(focusArgs)} : {}),
+    ...(result.view !== 'members' ? {typedText:action(searchArgs)} : {}),
+    boundary:'Use a selected candidate from this receipt. Focus independently requalifies the same carrier path; ordinary member reads also bind the reported member digest. Typed inventory is not a byte-version binding; use search candidate member and archive digests when exact prior-version binding is required. Search is lexical and does not infer a semantic owner or authority.'
+  }};
+}
 
 export function portableCliRuntimeContentRoots(argv = process.argv.slice(2)) {
   const parsed = parseArgs(argv);
@@ -78,21 +165,57 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
       io.error(JSON.stringify({schema:'tiinex.portable.cli.error.v1',command:parsed.command,error:String(error?.message||error)})); return 1;
     }
   }
+  if (parsed.command === 'materialize-carried-member') {
+    const allowed = new Set(['focus','output','expected-sha256','compact']);
+    if (parsed.positionals.length !== 1 || parsed.repeatedFlags.length || Object.keys(parsed.flags).some(k => !allowed.has(k)) || ['focus','output'].some(k => typeof parsed.flags[k] !== 'string') || (parsed.flags['expected-sha256'] !== undefined && typeof parsed.flags['expected-sha256'] !== 'string') || (parsed.flags.compact !== undefined && parsed.flags.compact !== true)) {
+      writeJson(io, { schema: 'tiinex.portable.carried-member-materialization.v1', status: 'blocked', reason: 'cli-arguments-invalid' });
+      return 2;
+    }
+    try {
+      const result = await materializeCarriedMember({ carrier: parsed.positionals[0], focus: parsed.flags.focus, output: parsed.flags.output, expectedSha256: parsed.flags['expected-sha256'] });
+      writeJson(io, result, parsed.flags.compact !== true);
+      return result.status === 'ready' ? 0 : 2;
+    } catch (error) {
+      io.error(JSON.stringify({ schema: 'tiinex.portable.cli.error.v1', command: parsed.command, error: String(error?.message || error) }));
+      return 1;
+    }
+  }
+  if (parsed.command === 'materialize-carried-workspace') {
+    const allowed = new Set(['workspace','output','expected-archive-sha256','compact']);
+    if (parsed.positionals.length !== 1 || parsed.repeatedFlags.length || Object.keys(parsed.flags).some(k => !allowed.has(k)) || ['workspace','output'].some(k => typeof parsed.flags[k] !== 'string') || (parsed.flags['expected-archive-sha256'] !== undefined && typeof parsed.flags['expected-archive-sha256'] !== 'string') || (parsed.flags.compact !== undefined && parsed.flags.compact !== true)) {
+      writeJson(io, { schema: 'tiinex.portable.carried-workspace-materialization.v1', status: 'blocked', reason: 'cli-arguments-invalid' });
+      return 2;
+    }
+    try {
+      const result = await materializeCarriedWorkspace({ carrier: parsed.positionals[0], workspace: parsed.flags.workspace, output: parsed.flags.output, expectedArchiveSha256: parsed.flags['expected-archive-sha256'] });
+      const output = result.status === 'ready' ? { ...result, nextOperations: {
+        continueSameCarrier: projectPortableCliOperation(runtime, 'handoff', [result.output.path,'--carrier-mode','workspace','--package-parent',result.source.carrier,'--package-parent-workspaces','all','--workspace-id',result.output.workspaceId,'--workspace-target',result.output.workspaceTarget,'--output-dir','<new-output-dir>']),
+        independentRoot: projectPortableCliOperation(runtime, 'handoff', [result.output.path,'--carrier-mode','workspace','--new-root','--workspace-id',result.output.workspaceId,'--workspace-target',result.output.workspaceTarget,'--output-dir','<new-output-dir>']),
+        boundary: 'Explicit alternative carrier intents only. Before choosing same-carrier continuation, verify that the predecessor path still has the recorded carrierSha256 and that the full predecessor working set is appropriate. A local copy does not select parentage, establish authority, or require producing a carrier when read-only work suffices.'
+      }} : result;
+      writeJson(io, output, parsed.flags.compact !== true);
+      return result.status === 'ready' ? 0 : 2;
+    } catch (error) {
+      io.error(JSON.stringify({ schema: 'tiinex.portable.cli.error.v1', command: parsed.command, error: String(error?.message || error) }));
+      return 1;
+    }
+  }
   if (parsed.command === 'discover-carrier-frontier') {
     try {
-      const allowedFlags = new Set(['carrier','scope','limit','focus','compare-carrier','full','compact','cursor','kind','workspace','depth','view','brief','read-content','process-topology','context-source','query']);
+      const allowedFlags = new Set(['carrier','scope','limit','focus','compare-carrier','full','compact','cursor','kind','workspace','depth','view','brief','read-content','process-topology','context-source','query','expected-sha256','expected-archive-sha256']);
       const unexpected = Object.keys(parsed.flags).filter((key) => !allowedFlags.has(key));
-      if (unexpected.length || parsed.positionals.length > 1 ||
+      if (unexpected.length || parsed.positionals.length > 1 || parsed.repeatedFlags.length || (parsed.positionals.length && parsed.flags.carrier !== undefined) ||
           ['full','compact','brief','read-content','process-topology'].some((key) => parsed.flags[key] !== undefined && parsed.flags[key] !== true) ||
-          ['carrier','scope','limit','focus','compare-carrier','cursor','kind','workspace','depth','view','context-source','query'].some((key) => parsed.flags[key] === true)) {
+          ['carrier','scope','limit','focus','compare-carrier','cursor','kind','workspace','depth','view','context-source','query','expected-sha256','expected-archive-sha256'].some((key) => parsed.flags[key] === true)) {
         const result = { schema: 'tiinex.portable.carrier-frontier-discovery.v1', status: 'blocked',
           reason: 'cli-arguments-invalid', unexpectedFlags: unexpected,
           detail: 'Unknown flags, extra positionals, missing flag values and invalid boolean flag values are rejected.' };
         writeJson(io, result, parsed.flags.compact !== true);
         return 2;
       }
-      const result = await discoverCarrierFrontier({ carrier: parsed.positionals[0] || parsed.flags.carrier, scope: parsed.flags.scope, limit: parsed.flags.limit, focus: parsed.flags.focus, compareCarrier: parsed.flags['compare-carrier'], cursor: parsed.flags.cursor, workspace: parsed.flags.workspace, kind: parsed.flags.kind, depth: parsed.flags.depth, view: parsed.flags.view, query: parsed.flags.query, brief: parsed.flags.brief === true, readContent: parsed.flags['read-content'] === true, processTopology: parsed.flags['process-topology'] === true, contextSource: parsed.flags['context-source'], full: parsed.flags.full === true });
-      writeJson(io, result, parsed.flags.compact !== true);
+      const result = await discoverCarrierFrontier({ carrier: parsed.positionals[0] || parsed.flags.carrier, scope: parsed.flags.scope, limit: parsed.flags.limit, focus: parsed.flags.focus, compareCarrier: parsed.flags['compare-carrier'], cursor: parsed.flags.cursor, workspace: parsed.flags.workspace, kind: parsed.flags.kind, depth: parsed.flags.depth, view: parsed.flags.view, query: parsed.flags.query, brief: parsed.flags.brief === true, readContent: parsed.flags['read-content'] === true, processTopology: parsed.flags['process-topology'] === true, contextSource: parsed.flags['context-source'], expectedSha256: parsed.flags['expected-sha256'], expectedArchiveSha256: parsed.flags['expected-archive-sha256'], full: parsed.flags.full === true });
+      const projected = projectInventoryContinuation(projectSearchContinuation(projectDiscoveryQueryRecovery(result, parsed, runtime), runtime), parsed, runtime);
+      writeJson(io, projected, parsed.flags.compact !== true);
       return result.status === 'blocked' ? 2 : 0;
     } catch (error) {
       io.error(JSON.stringify({schema:'tiinex.portable.cli.error.v1',command:parsed.command,error:String(error?.message||error)}));
@@ -314,7 +437,7 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
       return 0;
     }
     if (parsed.command === 'review-deliverable') {
-      const result = await runDeliverableContinuityReviewCli(parsed);
+      const result = await runDeliverableContinuityReviewCli(parsed, runtime);
       writeJson(io, await withDecisionGuidance(result, parsed, runtime), parsed.flags.compact !== true);
       return result.status === 'blocked' ? 2 : 0;
     }

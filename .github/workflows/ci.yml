@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Tiinex/native
-          ref: 8cafc9bf6ecf7c153645af94fda498130ddd5a16
+          ref: 56df98eeaa3ee644e0c142811f624073ea08f9d9
           path: native
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38

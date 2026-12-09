@@ -40,8 +40,18 @@ test('ready blank Workspace orientation provides executable runtime catalog sepa
   for(const full of [false,true]) {
     const result=projectCommonCliDefaultOutput(input,{...parsed,flags:{full}},runtime);
     assert.deepEqual(result.groundingNavigation.reusableCatalog.invocation.args.slice(1),['catalog','--brief','--json']);
+    assert.deepEqual(result.groundingNavigation.compareSchemaChoices.invocation.args.slice(1),['catalog','--view','schemas','--json','--schema-ids','<exact-schema-id,id,...>']);
     assert.equal(result.groundingNavigation.entryInventory.command,'discover-carrier-frontier');
     assert.equal(result.groundingNavigation.artifactInventory.command,'discover-carrier-frontier');
+    assert.deepEqual(result.groundingNavigation.carriedArtifactSearch.invocation.args.slice(-5),['--view','search','--query','<text>','--brief']);
+    assert.deepEqual(result.groundingNavigation.pairedCarriedArtifactSearch.invocation.args.slice(-7),['--view','search','--query','<text>','--compare-carrier','<other-qualified-carrier.zip>','--brief']);
+    assert.deepEqual(result.groundingNavigation.materializeExactSource.invocation.args.slice(1),['materialize-carried-member','blank.zip','--focus','<exact-workspace/path>','--output','<new-local-file>']);
+    assert.equal(result.sessionScratch.workingLocation.bindExistingLocalWork.command,'init-workspace');
+    assert.deepEqual(result.groundingNavigation.focusKnowledge.invocation.args.slice(-5),['--view','focus','--focus','<exact-workspace/path>','--read-content']);
+    assert.equal(result.groundingNavigation.readExactSource,result.groundingNavigation.focusKnowledge.cli);
+    assert.match(result.groundingNavigation.readExactSource,/--view focus --focus/);
+    assert.ok(!result.groundingNavigation.readExactSource.endsWith('--brief'));
+    if (!full) assert.deepEqual(result.capabilities.workingSetDecision.materializeSameWork.invocation.args.slice(-5),['blank.zip','--workspace','<exact-qualified-workspace-id>','--output','<new-local-working-directory>']);
     assert.deepEqual(result.groundingNavigation.memberInventory.invocation.args.slice(-5),['--view','members','--workspace','<id>','--brief']);
     assert.match(result.groundingNavigation.memberInventoryBoundary,/ordinary carried members are separate/);
     assert.equal(result.groundingNavigation.scaffoldPlan.command,'plan-scaffold');
@@ -57,11 +67,15 @@ test('bootstrap-only compact and full orientation expose reusable content, not f
   for(const full of [false,true]) {
     const result=projectCommonCliDefaultOutput(input,{...parsed,flags:{full}},runtime);
     assert.deepEqual(result.groundingNavigation.reusableCatalog.invocation.args.slice(1),['catalog','--brief','--json']);
+    assert.deepEqual(result.groundingNavigation.compareSchemaChoices.invocation.args.slice(1),['catalog','--view','schemas','--json','--schema-ids','<exact-schema-id,id,...>']);
     assert.equal(result.groundingNavigation.scaffoldPlan.command,'plan-scaffold');
     assert.equal(result.groundingNavigation.readExactRuntimeContent.command,'read-content');
     assert.equal(result.groundingNavigation.readExactSource,undefined);
+    assert.equal(result.groundingNavigation.materializeExactSource,undefined);
     assert.equal(result.groundingNavigation.taskInventory,undefined);
     assert.equal(result.groundingNavigation.memberInventory,undefined);
+    assert.equal(result.groundingNavigation.carriedArtifactSearch,undefined);
+    assert.equal(result.groundingNavigation.pairedCarriedArtifactSearch,undefined);
     assert.equal(result.groundingBaseline,null);
     assert.equal(result.sessionScratch.operation,'init-workspace');
     assert.equal(result.selection??null,null);

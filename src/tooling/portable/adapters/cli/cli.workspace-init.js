@@ -4,8 +4,9 @@ import { preparePortableWorkspaceInitialization } from '../../workspace/workspac
 import { inspectNodeWorkspaceSourceIdentity } from '../node/workspace.sourceSelection.js';
 import { schemaMarkdown } from '../../../../schemas/registry.js';
 import { schemaReferenceAuthorityForRegisteredSchema } from '../../../../schemas/creation.schemaReferences.js';
+import { projectPortableCliOperation } from './cli.invocation.js';
 
-export async function runCommonWorkspaceInitCli(parsed = {}) {
+export async function runCommonWorkspaceInitCli(parsed = {}, runtime = {}) {
   const root = path.resolve(String(parsed.positionals?.[0] || '').trim() || '.');
   const flags = parsed.flags || {};
   const schemaMaterialPath = String(flags['schema-material'] || '').trim();
@@ -40,5 +41,21 @@ export async function runCommonWorkspaceInitCli(parsed = {}) {
   catch (error) { if (String(error?.message || '').startsWith('portable.workspace-init.target-exists:')) throw error; }
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, result.markdown, { encoding: 'utf8', flag: 'wx' });
-  return Object.freeze({ ...result, root, sourceDetection: source, writeReceipt: Object.freeze({ path: target, workspaceRelativePath: result.path, bytes: Buffer.byteLength(result.markdown, 'utf8') }) });
+  const checkpointArgs = [root, '--carrier-mode', 'workspace', '--workspace-id', result.workspaceId, '--workspace-target', result.path, '--output-dir', '<output-directory>'];
+  const nextOperations = Object.freeze({
+    state: 'local-workspace-descriptor-written',
+    workspaceBinding: Object.freeze({ root, id: result.workspaceId, workspaceTargetPath: result.path }),
+    schemaGuide: projectPortableCliOperation(runtime, 'schema-guide', ['--schema', '<applicable-schema-id>', '--task', 'create', '--brief']),
+    reviseExisting: projectPortableCliOperation(runtime, 'author', [root, '--schema', '<existing-schema-id>', '--path', '<existing-artifact-relative-path>', '--body', '<revised-body-file>', '--overwrite', '--preflight']),
+    authorPreflight: projectPortableCliOperation(runtime, 'author', [root, '--schema', '<applicable-schema-id>', '--path', '<new-artifact-relative-path>', '--body', '<substantive-body-file>', '--preflight']),
+    reviewDeliverable: projectPortableCliOperation(runtime, 'review-deliverable', ['--artifact', '<actual-reusable-file>', '--workspace', root, '--workspace-id', result.workspaceId]),
+    checkpointIndependent: projectPortableCliOperation(runtime, 'handoff', [...checkpointArgs, '--new-root']),
+    checkpointContinue: projectPortableCliOperation(runtime, 'handoff', [...checkpointArgs, '--package-parent', '<intended-predecessor-carrier>', '--package-parent-workspaces', '<qualified-ids-or-all>']),
+    receiptBindings: Object.freeze({
+      authorPreflight: Object.freeze({ requiredStatus: 'qualified-preflight', expectedAbsolutePath: 'artifact.absolutePath', parentPath: 'artifact.parentPath', next: 'After checking owner, destination and Parent, reuse the exact invocation without --preflight and bind --expected-absolute-path to the receipt value.' }),
+      checkpoint: Object.freeze({ requiredStatus: 'ready', requiredWriteStatus: 'written', defaultPrimaryPath: 'transport.primary.path', defaultWriteStatus: 'transport.primary.status', fullPrimaryPath: 'primaryOutput.path', fullWriteStatus: 'primaryOutput.status', boundary: 'Use the actual output path from the receipt, never reconstruct a filename. Verify recovery and expose exact bytes through the host before asserting delivery.' })
+    }),
+    boundary: 'Templates bind the just-written Workspace, not a work assignment. Substitute real values; choose qualified Parent or --no-parent for genuinely independent work, review preflight before authoring, and choose independent or continuing carrier intent explicitly. No artifact, checkpoint or delivery was performed by initialization.'
+  });
+  return Object.freeze({ ...result, root, sourceDetection: source, writeReceipt: Object.freeze({ path: target, workspaceRelativePath: result.path, bytes: Buffer.byteLength(result.markdown, 'utf8') }), nextOperations });
 }

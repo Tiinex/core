@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile, mkdir, symlink, readdir, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { discoverCarrierFrontier } from '../src/tooling/portable/adapters/node/carrierFrontier.discovery.js';
+import { discoverCarrierFrontier, materializeCarriedMember } from '../src/tooling/portable/adapters/node/carrierFrontier.discovery.js';
+import { materializeCarriedWorkspace } from '../src/tooling/portable/adapters/node/carriedWorkspace.materialize.js';
 import { runPortableCli } from '../src/tooling/portable/adapters/cli/cli.run.js';
 import { manufactureHandoffPackageV1Direct } from '../src/tooling/portable/handoff/handoffPackageV1.manufacture.js';
 import { handoffPackageV1ZipBytes } from '../src/tooling/portable/handoff/handoffPackageV1.zip.js';
@@ -42,6 +43,49 @@ test('carrier frontier reads qualified Workspace archives, sorts leaves but does
     const result=await discoverCarrierFrontier({carrier,limit:10});
     assert.equal(result.summary.qualifiedWorkspaces,2);
     assert.equal(result.memberInventory.total,2);
+    const search=await discoverCarrierFrontier({carrier,view:'search',query:'inventing',limit:1,brief:true});
+    assert.equal(search.status,'ready');
+    assert.equal(search.summary.eligibleTypedRecords,4);
+    assert.equal(search.summary.matchingTypedRecords,2);
+    assert.equal(search.candidates[0].focusArg,'one/.topics/tasks/001-one.trace.md');
+    assert.equal(search.candidates[0].currentness,'unresolved');
+    assert.equal(search.candidates[0].content,undefined);
+    assert.equal(search.feed.hasMore,true);
+    const searchNext=await discoverCarrierFrontier({carrier,view:'search',query:'inventing',limit:1,cursor:search.feed.nextCursor});
+    assert.equal(searchNext.candidates[0].focusArg,'two/.topics/tasks/001-two.trace.md');
+    assert.equal(searchNext.feed.hasMore,false);
+    const searchExact=await discoverCarrierFrontier({carrier,focus:search.candidates[0].focusArg,readContent:true,brief:true});
+    assert.equal(searchExact.sourceRead.sha256,search.candidates[0].sha256);
+    assert.match(searchExact.sourceRead.content,/without inventing/);
+    const compactFocus=await discoverCarrierFrontier({carrier,view:'focus',focus:search.candidates[0].focusArg,readContent:true});
+    assert.equal(compactFocus.status,'ready',JSON.stringify(compactFocus));
+    assert.equal(compactFocus.selected.sha256,search.candidates[0].sha256);
+    assert.equal(compactFocus.selected.schemaId,'tiinex.task.v1');
+    assert.equal(compactFocus.selected.currentness,'unresolved');
+    assert.deepEqual(compactFocus.sourceRead,searchExact.sourceRead);
+    assert.equal(compactFocus.focus.depth,1);
+    assert.equal(compactFocus.candidates,undefined);
+    assert.equal(compactFocus.feed,undefined);
+    assert.equal(compactFocus.integrity.materialErrors,0);
+    assert.equal((await discoverCarrierFrontier({carrier,view:'focus',focus:'one/deliverables/reference.md',readContent:true})).selected.materialKind,'ordinary-workspace-member');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'focus',focus:'one/deliverables/reference.md'})).status,'blocked');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'focus',focus:search.candidates[0].focusArg,workspace:'two'})).reason,'focus-view-member-unqualified');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'focus',focus:'one//.topics/tasks/001-one.trace.md',readContent:true})).reason,'focus-view-member-unqualified');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'focus',focus:search.candidates[0].focusArg,limit:1})).reason,'focus-view-incompatible');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'focus'})).reason,'focus-view-requires-exact-focus');
+
+    assert.equal((await discoverCarrierFrontier({carrier,view:'search',query:'inventing',workspace:'two',kind:'task'})).feed.total,1);
+    assert.equal((await discoverCarrierFrontier({carrier,view:'search',query:'inventing',kind:'decision'})).feed.total,0);
+    assert.equal((await discoverCarrierFrontier({carrier,view:'search',query:'Reference'})).feed.total,0);
+    assert.equal((await discoverCarrierFrontier({carrier,view:'search',query:'inventing',full:true})).reason,'search-view-incompatible');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'search',query:'!!!'})).reason,'search-query-invalid');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'search'})).reason,'search-query-invalid');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'search',query:'currentness',cursor:search.feed.nextCursor})).reason,'cursor-invalid-or-stale');
+    assert.equal((await discoverCarrierFrontier({carrier,view:'search',query:'inventing',workspace:'two',cursor:search.feed.nextCursor})).reason,'cursor-invalid-or-stale');
+    const searchIo=[];
+    assert.equal(await runPortableCli(['discover-carrier-frontier',carrier,'--view','search','--query','inventing','--limit','1','--brief'],{log:x=>searchIo.push(x),error:x=>searchIo.push(x)}),0);
+    assert.equal(JSON.parse(searchIo.at(-1)).candidates[0].sha256,search.candidates[0].sha256);
+
     const both = await discoverCarrierFrontier({carrier,view:'members',query:'reference.md',limit:1});
     assert.equal(both.feed.total,2);
     assert.equal(both.candidates[0].focusArg,'one/deliverables/reference.md');
@@ -55,6 +99,7 @@ test('carrier frontier reads qualified Workspace archives, sorts leaves but does
     const changedCarrier=path.join(dir,'changed.zip');
     await writeFile(changedCarrier,handoffPackageV1ZipBytes(changed.bundle));
     assert.equal((await discoverCarrierFrontier({carrier:changedCarrier,view:'members',query:'reference.md',cursor:both.feed.nextCursor})).reason,'cursor-invalid-or-stale');
+    assert.equal((await discoverCarrierFrontier({carrier:changedCarrier,view:'search',query:'inventing',cursor:search.feed.nextCursor})).reason,'cursor-invalid-or-stale');
     assert.equal(result.feed.total, result.summary.selectedTopologicalLeaves);
     assert.equal(result.feed.hasMore, false);
     assert.equal(result.feed.candidateKindCounts.task, 2);
@@ -483,4 +528,207 @@ test('exact ordinary Workspace text reads use verified member bytes without prom
     assert.ok(trace.focus.nodes.length>0);
     assert.equal(trace.sourceRead.content,task('Task','2026-10-19 10:00:00'));
   } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+
+test('materialize exact carried member to an explicitly new local file without source decoding or authority', async () => {
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'tiinex-materialize-member-')));
+  try {
+    const wp = '.topics/.workspaces/tiinex-one.workspace.md';
+    const text = Buffer.from('\ufeff# Källa\r\nVåning 0\r\n');
+    const binary = Buffer.from([0,255,1,128,13,10]);
+    const large = Buffer.alloc(65537, 120);
+    const entries = [finalizeFile({path:wp,mediaType:'text/markdown',content:ws('one')}),
+      finalizeFile({path:'inputs/exact.txt',mediaType:'text/plain',data:text}),
+      finalizeFile({path:'inputs/binary.dat',mediaType:'application/octet-stream',data:binary}),
+      finalizeFile({path:'inputs/large.txt',mediaType:'text/plain',data:large}),
+      finalizeFile({path:'inputs/empty.txt',mediaType:'text/plain',content:''}),
+      finalizeFile({path:'.topics/tasks/001-task.trace.md',mediaType:'text/markdown',content:task('Task','2026-10-19 10:00:00')})];
+    const bundle=manufactureHandoffPackageV1Direct({carrierMode:'workspace',carrierLineage:{dimension:'078-1',parentDimension:'078',checkpointKind:'progression'},workspaceMaterializations:[{id:'one',entries}],workspaceTargets:[{workspaceId:'one',path:wp}],additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
+    assert.equal(bundle.status,'ready',JSON.stringify(bundle.findings));
+    const carrier=path.join(dir,'carrier.zip');
+    const original=handoffPackageV1ZipBytes(bundle.bundle); await writeFile(carrier,original);
+    const dest=path.join(dir,'work'); await mkdir(dest);
+    const digest=b=>createHash('sha256').update(b).digest('hex');
+    for (const [member,expected] of [['inputs/exact.txt',text],['inputs/binary.dat',binary],['inputs/large.txt',large],['inputs/empty.txt',Buffer.alloc(0)],['.topics/tasks/001-task.trace.md',Buffer.from(task('Task','2026-10-19 10:00:00'))]]) {
+      const output=path.join(dest,path.basename(member));
+      const r=await materializeCarriedMember({carrier,focus:`one/${member}`,output,expectedSha256:digest(expected)});
+      assert.equal(r.status,'ready',JSON.stringify(r));
+      assert.equal(r.output.sha256,digest(expected));
+      assert.equal(r.output.bytes,expected.length);
+      assert.equal(r.source.workspaceId,'one');
+      assert.equal(r.source.workspaceRelativePath,member);
+      assert.match(r.source.archiveSha256,/^[a-f0-9]{64}$/);
+      assert.ok(!Object.hasOwn(r,'content'));
+      assert.deepEqual(await readFile(output),expected);
+      assert.equal((await materializeCarriedMember({carrier,focus:`one/${member}`,output})).reason,'destination-exists');
+    }
+    const absent=path.join(dest,'not-written');
+    for(const focus of ['one/inputs/missing.md','other/inputs/exact.txt','one/inputs/../inputs/exact.txt','one//inputs/exact.txt','one/./inputs/exact.txt','one/inputs/EXACT.txt','inputs/exact.txt']) {
+      assert.equal((await materializeCarriedMember({carrier,focus,output:absent})).status,'blocked',focus);
+    }
+    assert.equal((await materializeCarriedMember({carrier,focus:'one/inputs/exact.txt',output:absent,expectedSha256:'0'.repeat(64)})).reason,'expected-member-sha256-mismatch');
+    assert.equal((await materializeCarriedMember({carrier,focus:'one/inputs/exact.txt',output:path.join(dir,'missing','file')})).status,'blocked');
+    // On Windows a symlink may require host privilege; the POSIX test also
+    // verifies both final symlink and ancestor symlink are never followed.
+    if(process.platform!=='win32') {
+      const finalLink=path.join(dest,'link'); await symlink(path.join(dest,'exact.txt'),finalLink);
+      assert.equal((await materializeCarriedMember({carrier,focus:'one/inputs/binary.dat',output:finalLink})).reason,'destination-exists');
+      const dirLink=path.join(dir,'dir-link'); await symlink(dest,dirLink);
+      assert.equal((await materializeCarriedMember({carrier,focus:'one/inputs/exact.txt',output:path.join(dirLink,'new')})).reason,'destination-parent-not-canonical-directory');
+      assert.deepEqual(await readFile(path.join(dest,'exact.txt')),text);
+    }
+    const badCarrier=path.join(dir,'bad.zip'); await writeFile(badCarrier,Buffer.from('bad zip'));
+    assert.equal((await materializeCarriedMember({carrier:badCarrier,focus:'one/inputs/exact.txt',output:absent})).status,'blocked');
+    const results=[]; const io={log:x=>results.push(JSON.parse(x)),error:x=>results.push(JSON.parse(x))};
+    const args=['materialize-carried-member',carrier,'--focus','one/inputs/exact.txt','--output',absent];
+    for(const more of [['--overwrite'],['--output',absent],['--expected-sha256'],['--compact','true']]) {
+      assert.equal(await runPortableCli([...args,...more],io),2);
+      assert.equal(results.at(-1).reason,'cli-arguments-invalid');
+    }
+    assert.equal(await runPortableCli([...args,'--compact'],io),0);
+    assert.equal(results.at(-1).status,'ready');
+    assert.deepEqual(await readFile(absent),text);
+    assert.ok(!(await readdir(dest)).some(n=>n.startsWith('.tiinex-member-')));
+    assert.deepEqual(await readFile(carrier),Buffer.from(original));
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+
+test('pointerless local copy preserves one explicitly selected Workspace and emits exact separate carrier choices', async () => {
+  const dir=await realpath(await mkdtemp(path.join(tmpdir(),'tiinex-copy-workspace-')));
+  try {
+    const wp=id=>`.topics/.workspaces/tiinex-${id}.workspace.md`;
+    const text=Buffer.from('\ufeff# Källa\r\nVåning 0\r\n');
+    const binary=Buffer.from([0,255,1,128,13,10]);
+    const materializations=['one','two'].map(id=>({id,entries:[
+      finalizeFile({path:wp(id),mediaType:'text/markdown',content:ws(id)}),
+      finalizeFile({path:'.topics/tasks/001-task.trace.md',mediaType:'text/markdown',content:task(id,'2026-10-19 10:00:00')}),
+      finalizeFile({path:'inputs/exact.txt',mediaType:'text/plain',data:text}),
+      finalizeFile({path:'inputs/binary.dat',mediaType:'application/octet-stream',data:binary}),
+      finalizeFile({path:'inputs/empty.txt',mediaType:'text/plain',content:''}),
+      ...(id==='two'?[finalizeFile({path:'only-two.txt',mediaType:'text/plain',content:'two only'})]:[])
+    ]}));
+    const make=items=>manufactureHandoffPackageV1Direct({carrierMode:'workspace',carrierLineage:{dimension:'078-1',parentDimension:'078',checkpointKind:'progression'},workspaceMaterializations:items,workspaceTargets:items.map(x=>({workspaceId:x.id,path:wp(x.id)})),additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
+    const bundle=make(materializations);assert.equal(bundle.status,'ready',JSON.stringify(bundle.findings));
+    const carrier=path.join(dir,'source.zip');const bytes=Buffer.from(handoffPackageV1ZipBytes(bundle.bundle));await writeFile(carrier,bytes);
+    const output=path.join(dir,'work');
+    const r=await materializeCarriedWorkspace({carrier,workspace:'one',output});assert.equal(r.status,'ready',JSON.stringify(r));
+    const hash=x=>createHash('sha256').update(x).digest('hex');
+    assert.equal(r.source.carrierSha256,hash(bytes));assert.equal(r.source.workspaceId,'one');assert.match(r.source.archiveSha256,/^[a-f0-9]{64}$/);assert.equal(r.source.workspaceTarget,wp('one'));assert.equal(r.output.fileCount,5);assert.equal(r.output.workspaceTarget,wp('one'));assert.equal(r.remoteWrite,false);assert.equal(r.sourceMutation,false);
+    for (const [member,expected] of [[wp('one'),Buffer.from(ws('one'))],['.topics/tasks/001-task.trace.md',Buffer.from(task('one','2026-10-19 10:00:00'))],['inputs/exact.txt',text],['inputs/binary.dat',binary],['inputs/empty.txt',Buffer.alloc(0)]]) assert.deepEqual(await readFile(path.join(output,member)),expected);
+    assert.ok(!(await readdir(output)).includes('only-two.txt'));assert.ok(!(await readdir(output)).includes('.tiinex'));
+    assert.equal((await materializeCarriedWorkspace({carrier,workspace:'two',output})).reason,'destination-exists');
+    const empty=path.join(dir,'empty');await mkdir(empty);assert.equal((await materializeCarriedWorkspace({carrier,workspace:'one',output:empty})).reason,'destination-exists');assert.deepEqual(await readdir(empty),[]);
+    const absent=path.join(dir,'not-written');
+    assert.equal((await materializeCarriedWorkspace({carrier,workspace:'ONE',output:absent})).reason,'exact-workspace-unqualified');
+    assert.equal((await materializeCarriedWorkspace({carrier,workspace:'one',output:absent,expectedArchiveSha256:'0'.repeat(64)})).reason,'expected-archive-sha256-mismatch');
+    assert.equal((await materializeCarriedWorkspace({carrier,workspace:'one',output:absent,expectedArchiveSha256:'bad'})).reason,'expected-archive-sha256-invalid');
+    assert.equal((await materializeCarriedWorkspace({carrier,workspace:'one',output:path.join(dir,'absent','work')})).status,'blocked');
+    if(process.platform!=='win32') {
+      const alias=path.join(dir,'alias');await symlink(output,alias,'dir');
+      assert.equal((await materializeCarriedWorkspace({carrier,workspace:'one',output:path.join(alias,'work')})).reason,'destination-parent-not-canonical-directory');
+      assert.equal((await materializeCarriedWorkspace({carrier,workspace:'one',output:alias})).reason,'destination-exists');
+    }
+    const invalid=path.join(dir,'invalid.zip');await writeFile(invalid,'not zip');assert.equal((await materializeCarriedWorkspace({carrier:invalid,workspace:'one',output:absent})).status,'blocked');
+    const boot=manufactureHandoffPackageV1Direct({carrierMode:'bootstrap',carrierLineage:{dimension:'001',checkpointKind:'major',majorReason:'initial carrier root'},workspaceMaterializations:[],workspaceTargets:[],additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
+    assert.equal(boot.status,'ready',JSON.stringify(boot.findings));const bootPath=path.join(dir,'bootstrap.zip');await writeFile(bootPath,handoffPackageV1ZipBytes(boot.bundle));assert.equal((await materializeCarriedWorkspace({carrier:bootPath,workspace:'one',output:absent})).reason,'pointerless-workspace-carrier-required');
+    for(const unsafe of ['.tiinex/continuation.json','.git/config','Foo/x.txt','aux.txt','a.']) {
+      const items=materializations.slice(0,1).map(w=>({...w,entries:[...w.entries,finalizeFile({path:unsafe,mediaType:'text/plain',content:'unsafe'}),...(unsafe==='Foo/x.txt'?[finalizeFile({path:'foo/y.txt',mediaType:'text/plain',content:'alias'})]:[])]}));
+      const pack=make(items);
+      if(pack.status==='ready') { const bad=path.join(dir,'unsafe.zip');await writeFile(bad,handoffPackageV1ZipBytes(pack.bundle));assert.equal((await materializeCarriedWorkspace({carrier:bad,workspace:'one',output:absent})).status,'blocked',unsafe); }
+      // A producer can also reject the unsafe material before a carrier exists.
+      else assert.notEqual(pack.status,'ready');
+    }
+    const log=[];const io={log:x=>log.push(JSON.parse(x)),error:x=>log.push(JSON.parse(x))};
+    const args=['materialize-carried-workspace',carrier,'--workspace','one','--output',absent];
+    for (const extra of [['--overwrite'],['--output',absent],['--expected-archive-sha256'],['--compact','true']]) {assert.equal(await runPortableCli([...args,...extra],io),2);assert.equal(log.at(-1).reason,'cli-arguments-invalid');}
+    assert.equal(await runPortableCli([...args,'--expected-archive-sha256',r.source.archiveSha256,'--compact'],io),0);assert.equal(log.at(-1).status,'ready');assert.equal(log.at(-1).output.entriesSha256,r.output.entriesSha256);assert.ok(log.at(-1).nextOperations.continueSameCarrier.invocation.args.includes(carrier));assert.ok(log.at(-1).nextOperations.independentRoot.invocation.args.includes('--new-root'));
+    assert.deepEqual(await readFile(carrier),bytes);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+test('simple blocked inventory query offers explicit retries and qualified inventory offers proportionate exact reads', async () => {
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'tiinex-recovery-choice-')));
+  try {
+    const wp='.topics/.workspaces/tiinex-one.workspace.md';
+    const tp='.topics/tasks/001-topic.trace.md';
+    const ordinary='notes/inventing.md';
+    const materializations=[{id:'one',entries:[
+      finalizeFile({path:wp,mediaType:'text/markdown',content:ws('one')}),
+      finalizeFile({path:tp,mediaType:'text/markdown',content:task('Selected task','2026-10-19 10:00:00')}),
+      finalizeFile({path:ordinary,mediaType:'text/markdown',content:'# Ordinary note\n'})
+    ]}];
+    const bundle=manufactureHandoffPackageV1Direct({carrierMode:'workspace',carrierLineage:{dimension:'001',checkpointKind:'major',majorReason:'initial carrier root'},workspaceMaterializations:materializations,workspaceTargets:[{workspaceId:'one',path:wp}],additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
+    assert.equal(bundle.status,'ready');
+    const carrier=path.join(dir,'source with spaces.zip');const bytes=handoffPackageV1ZipBytes(bundle.bundle);await writeFile(carrier,bytes);
+    const second=path.join(dir,'second.zip');await writeFile(second,bytes);
+    const runtime={commandInvocation:{executable:process.execPath,entrypoint:'/runtime/tools/tiinex-portable.mjs'}};
+    const call=async args=>{const out=[];const exit=await runPortableCli(args,{log:x=>out.push(x),error:x=>out.push(x)},runtime);return {exit,receipt:JSON.parse(out.at(-1))}};
+    const run=op=>call(op.invocation.args.slice(1));
+    const original=['discover-carrier-frontier',carrier,'--view','inventory','--query','inventing','--workspace','one','--limit','1','--brief'];
+    const wrong=await call(original);assert.equal(wrong.exit,2);assert.equal(wrong.receipt.status,'blocked');assert.equal(wrong.receipt.reason,'query-requires-members-view');assert.equal(wrong.receipt.feed,undefined);assert.equal(wrong.receipt.recovery.state,'unexecuted-choice');
+    const alternatives=wrong.receipt.recovery.alternatives;
+    for (const op of Object.values(alternatives)) { assert.equal(op.invocation.executable,process.execPath);assert.equal(op.invocation.args[2],carrier); }
+    const typed=await run(alternatives.typedText);assert.equal(typed.exit,0);assert.equal(typed.receipt.feed.total,1);assert.equal(typed.receipt.candidates[0].focusArg,'one/'+tp);assert.equal(typed.receipt.feed.limit,1);
+    const member=await run(alternatives.ordinaryPaths);assert.equal(member.exit,0);assert.equal(member.receipt.feed.total,1);assert.equal(member.receipt.candidates[0].focusArg,'one/'+ordinary);
+    const readMember=await call(member.receipt.nextOperations.focus.invocation.args.slice(1).map(x=>x==='<candidate.focusArg>'?member.receipt.candidates[0].focusArg:x==='<candidate.sha256>'?member.receipt.candidates[0].sha256:x));
+    assert.equal(readMember.exit,0);assert.equal(readMember.receipt.sourceRead.content,'# Ordinary note\n');assert.equal(readMember.receipt.selected.materialKind,'ordinary-workspace-member');assert.equal(readMember.receipt.feed,undefined);
+    const inventory=await call(['discover-carrier-frontier',carrier,'--view','inventory','--kind','task','--workspace','one','--brief']);assert.equal(inventory.exit,0);
+    const read=await call(inventory.receipt.nextOperations.focus.invocation.args.slice(1).map(x=>x==='<candidate.focusArg>'?inventory.receipt.candidates[0].focusArg:x));assert.equal(read.exit,0);assert.equal(read.receipt.sourceRead.content,task('Selected task','2026-10-19 10:00:00'));assert.equal(read.receipt.feed,undefined);
+    const find=await call(inventory.receipt.nextOperations.typedText.invocation.args.slice(1).map(x=>x==='<text>'?'inventing':x));assert.equal(find.exit,0);assert.equal(find.receipt.feed.total,1);
+    const legacy=await call(['discover-carrier-frontier',carrier,'--focus','one/'+tp,'--read-content','--depth','1','--brief']);assert.equal(legacy.exit,0);assert.deepEqual(legacy.receipt.sourceRead,read.receipt.sourceRead);assert.deepEqual(legacy.receipt.focus.edges,read.receipt.focus.edges);assert.ok(legacy.receipt.feed);
+    const scoped=await call([...original,'--scope','topics','--kind','task','--compare-carrier',second]);assert.equal(scoped.exit,2);assert.equal(scoped.receipt.recovery.alternatives.ordinaryPaths,undefined);
+    const pair=await run(scoped.receipt.recovery.alternatives.typedText);assert.equal(pair.exit,0);assert.equal(pair.receipt.mode,'paired-independent-carriers');assert.deepEqual(pair.receipt.sources.map(x=>x.sourceBinding.carrier),[carrier,second]);assert.ok(pair.receipt.sources.every(x=>x.feed.total===1));
+    for(const flags of [['--cursor','opaque'],['--focus','one/'+tp],['--depth','2'],['--full'],['--expected-sha256','bad'],['--kind','no-such-kind'],['--limit','1'],['--compare-carrier',carrier],['--bogus']]) {const r=await call([...original,...flags]);assert.equal(r.exit,2,JSON.stringify(flags));assert.equal(r.receipt.recovery,undefined,JSON.stringify(flags));}
+    const absent=await call(['discover-carrier-frontier',path.join(dir,'missing.zip'),'--view','inventory','--query','inventing']);assert.equal(absent.exit,2);const notReady=await run(absent.receipt.recovery.alternatives.typedText);assert.equal(notReady.exit,2);assert.equal(notReady.receipt.feed,undefined);
+    assert.deepEqual(await readFile(carrier),Buffer.from(bytes));assert.deepEqual(await readFile(second),Buffer.from(bytes));
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+test('paired carried search preserves separate exact identities even with identical Workspace and artifact coordinates', async () => {
+  const dir=await realpath(await mkdtemp(path.join(tmpdir(),'tiinex-paired-carried-search-')));
+  try {
+    const wp='.topics/.workspaces/tiinex-one.workspace.md';
+    const commonPath='.topics/tasks/001-shared.trace.md';
+    const secondPath='.topics/tasks/002-secondary.trace.md';
+    const build=async (filename,label,extra='')=>{
+      const entries=[finalizeFile({path:wp,mediaType:'text/markdown',content:ws('one')}),
+        finalizeFile({path:commonPath,mediaType:'text/markdown',content:task('Shared '+label,'2026-10-19 10:00:00')}),
+        finalizeFile({path:secondPath,mediaType:'text/markdown',content:task('Secondary','2026-10-19 10:00:00')})];
+      if(extra) entries.push(finalizeFile({path:'ordinary.txt',mediaType:'text/plain',content:extra}));
+      const bundle=manufactureHandoffPackageV1Direct({carrierMode:'workspace',carrierLineage:{dimension:'001',checkpointKind:'major',majorReason:'initial carrier root'},workspaceMaterializations:[{id:'one',entries}],workspaceTargets:[{workspaceId:'one',path:wp}],additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})],requirements:{},handoffRoutes:[]});
+      assert.equal(bundle.status,'ready',JSON.stringify(bundle.findings));
+      const p=path.join(dir,filename);await writeFile(p,handoffPackageV1ZipBytes(bundle.bundle));return p;
+    };
+    const left=await build('left.zip','Alpha'); const right=await build('right.zip','Beta');const other=await build('same-member-different-snapshot.zip','Alpha','different ordinary material');
+    const input={carrier:left,compareCarrier:right,view:'search',query:'inventing',workspace:'one',kind:'task',limit:1};
+    const pair=await discoverCarrierFrontier(input); assert.equal(pair.status,'ready');assert.equal(pair.mode,'paired-independent-carriers');
+    assert.deepEqual(pair.sources.map(s=>s.side),['left','right']);
+    const [l,r]=pair.sources;assert.equal(l.sourceBinding.carrier,left);assert.equal(r.sourceBinding.carrier,right);
+    assert.deepEqual(l.candidates,(await discoverCarrierFrontier({...input,compareCarrier:undefined})).candidates);
+    assert.deepEqual(r.candidates,(await discoverCarrierFrontier({...input,carrier:right,compareCarrier:undefined})).candidates);
+    assert.equal(l.candidates[0].focusArg,r.candidates[0].focusArg);assert.notEqual(l.candidates[0].sha256,r.candidates[0].sha256);
+    assert.equal(l.feed.total,2);assert.equal(r.feed.total,2);assert.ok(l.feed.nextCursor&&r.feed.nextCursor);assert.notEqual(l.feed.nextCursor,r.feed.nextCursor);
+    const focus={carrier:left,view:'focus',focus:l.candidates[0].focusArg,readContent:true,expectedSha256:l.candidates[0].sha256,expectedArchiveSha256:l.sourceBinding.workspaces[0].archiveSha256};
+    const good=await discoverCarrierFrontier(focus);assert.equal(good.status,'ready');assert.equal(good.sourceRead.sha256,l.candidates[0].sha256);assert.match(good.sourceRead.content,/Shared Alpha/);
+    assert.equal((await discoverCarrierFrontier({...focus,carrier:right})).reason,'expected-member-sha256-mismatch');
+    assert.equal((await discoverCarrierFrontier({...focus,carrier:other})).reason,'expected-archive-sha256-mismatch');
+    assert.equal((await discoverCarrierFrontier({...focus,expectedSha256:'bad'})).reason,'expected-digest-invalid');
+    assert.equal((await discoverCarrierFrontier({...input,expectedSha256:l.candidates[0].sha256})).reason,'expected-digest-requires-focus-view');
+    assert.equal((await discoverCarrierFrontier({...input,cursor:l.feed.nextCursor})).reason,'paired-search-cursor-invalid');
+    assert.equal((await discoverCarrierFrontier({...input,carrier:right,compareCarrier:undefined,cursor:l.feed.nextCursor})).reason,'cursor-invalid-or-stale');
+    assert.equal((await discoverCarrierFrontier({...input,compareCarrier:left})).reason,'paired-search-requires-distinct-carrier-paths');
+    const bad=await discoverCarrierFrontier({...input,compareCarrier:path.join(dir,'missing.zip')});assert.equal(bad.reason,'paired-search-source-unqualified');assert.equal(bad.sources[0].status,'ready');assert.equal(bad.sources[1].status,'blocked');assert.equal(bad.sources[0].candidates,undefined);
+    const zero=await discoverCarrierFrontier({...input,query:'Alpha'});assert.equal(zero.status,'ready');assert.equal(zero.sources[0].feed.total,1);assert.equal(zero.sources[1].feed.total,0);
+    const responses=[];const io={log:x=>responses.push(JSON.parse(x)),error:x=>responses.push(JSON.parse(x))};const runtime={commandInvocation:{executable:process.execPath,entrypoint:'/runtime/tools/tiinex-portable.mjs'}};
+    const args=['discover-carrier-frontier',left,'--view','search','--query','inventing','--workspace','one','--kind','task','--limit','1','--compare-carrier',right,'--brief'];
+    assert.equal(await runPortableCli(args,io,runtime),0);const paired=responses.at(-1);
+    for (const [source,carrier] of paired.sources.map((s,i)=>[s,[left,right][i]])) {
+      const replacements={'<candidate.focusArg>':source.candidates[0].focusArg,'<candidate.sha256>':source.candidates[0].sha256,'<selected-source-workspace.archiveSha256>':source.sourceBinding.workspaces[0].archiveSha256};
+      const a=source.nextOperations.focus.invocation.args.slice(1).map(x=>replacements[x]||x);assert.equal(a[1],carrier);assert.equal(await runPortableCli(a,io,runtime),0);assert.equal(responses.at(-1).sourceRead.sha256,source.candidates[0].sha256);
+      assert.equal(await runPortableCli(source.nextOperations.nextPage.invocation.args.slice(1),io,runtime),0);assert.equal(responses.at(-1).candidates[0].focusArg,'one/'+secondPath);assert.equal(responses.at(-1).nextOperations.nextPage,null);
+    }
+    for (const extra of [['--query','other'],['--carrier',right],['--expected-sha256'],['--compare-carrier']]) { assert.equal(await runPortableCli([...args,...extra],io,runtime),2);assert.equal(responses.at(-1).reason,'cli-arguments-invalid'); }
+  } finally {await rm(dir,{recursive:true,force:true});}
 });

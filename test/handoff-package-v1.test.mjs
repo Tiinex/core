@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -23,7 +24,7 @@ import { handoffPackageV1ZipBytes } from '../src/tooling/portable/handoff/handof
 import { loadNodePortableInput } from '../src/tooling/portable/input/node.input.js';
 import { groundContinuationOperationInput, materializeGroundWorkspaceCliOutput } from '../src/tooling/portable/adapters/cli/cli.ground-materialize.js';
 import { projectHandoffPackageV1CacheIdentity } from '../src/tooling/portable/handoff/handoffPackageV1.reference.js';
-import { prepareHandoffManufactureCliCommand, qualifyLegacyCarrierContinuationParent } from '../src/tooling/portable/adapters/cli/cli.handoff-manufacture.js';
+import { prepareHandoffManufactureCliCommand, qualifyLegacyCarrierContinuationParent, summarizeHandoffManufactureCliOutput } from '../src/tooling/portable/adapters/cli/cli.handoff-manufacture.js';
 import { currentSchemaTarget } from './helpers/current-schema-targets.mjs';
 
 const ROOT=currentSchemaTarget('tiinex.root.v1');
@@ -1108,4 +1109,119 @@ test('embedded LLM bootstrap teaches qualified carrier naming without turning fi
   assert.match(text,/<carrier-prefix>-<numeric-dimension>-<from-role>-to-<to-role>\.handoff-package\.zip/);
   assert.match(text,/Do not invent or rename the prefix from chat, folder names, Task titles, test labels, or personal preference/);
   assert.match(text,/never substitute for semantic `Parent`/);
+});
+
+// Exercise the actual pointerless CLI -> node adapter -> Package V1 path. The
+// carrier parent is not implicitly a source selector.
+test('pointerless explicit package-parent Workspace reuse preserves exact selected archives', async () => {
+  const dir=await mkdtemp(path.join(tmpdir(),'tiinex-pointerless-parent-reuse-'));
+  try {
+    const wsPath='.topics/.workspaces/tiinex-work.workspace.md';
+    const runtime={runtimeRoot:fileURLToPath(new URL('..',import.meta.url))};
+    for (const id of ['work','docs','other']) {
+      await put(path.join(dir,id),wsPath,workspaceMarkdown());
+      await put(path.join(dir,id),'material.txt',`original ${id}`);
+    }
+    const descriptorPath=await put(dir,'roots.json',JSON.stringify(['docs','other'].map(id=>({id,root:path.join(dir,id),workspaceTargetPath:wsPath}))));
+    const baseFlags={'carrier-mode':'workspace','workspace-id':'work','workspace-target':wsPath};
+    const prepare=async(flags)=>prepareHandoffManufactureCliCommand({surfaceCommand:'handoff',positionals:[path.join(dir,'work')],flags:{...baseFlags,...flags}},runtime);
+    const build=async(flags)=>{const p=await prepare(flags);const r=manufactureRecipientRelativeHandoffPackage(p.input,p.options);assert.equal(r.status,'ready',JSON.stringify(r.findings));assert.equal(r.inspection.status,'valid');assert.equal(r.roundtrip.status,'passed');return r;};
+    const parent=await build({'new-root':true,'workspace-roots':descriptorPath});
+    const parentPath=path.join(dir,'001.handoff-package.zip');await writeFile(parentPath,handoffPackageV1ZipBytes(parent.bundle));
+    const snapshot=r=>new Map(r.inspection.workspaces.map(w=>[w.workspaceId,w.archiveSha256]));
+    const prior=snapshot(parent);
+    await put(path.join(dir,'work'),'material.txt','revised work');
+    const explicit=await build({'package-parent':parentPath,'package-parent-workspaces':'docs'});
+    assert.deepEqual([...snapshot(explicit).keys()].sort(),['docs','work']);
+    assert.equal(snapshot(explicit).get('docs'),prior.get('docs'));
+    assert.notEqual(snapshot(explicit).get('work'),prior.get('work'));
+    assert.deepEqual(explicit.inspection.routes,[]);
+    const all=await build({'package-parent':parentPath,'package-parent-workspaces':'all'});
+    assert.deepEqual([...snapshot(all).keys()].sort(),['docs','other','work']);
+    for(const id of ['docs','other'])assert.equal(snapshot(all).get(id),prior.get(id));
+    assert.deepEqual([...all.manufacturingEvidence.packageParentWorkspaceReuse.inheritedWorkspaceIds].sort(),['docs','other']);
+    const review=summarizeHandoffManufactureCliOutput(all).receiverMaterialReview.predecessorMemberReview;
+    assert.equal(review.state,'no-member-removals-observed');
+    assert.equal(review.revisedWorkspaces[0].modifiedMemberCount,1);
+    await rm(path.join(dir,'work','material.txt'));
+    const contracted=await build({'package-parent':parentPath,'package-parent-workspaces':'all'});
+    const contraction=summarizeHandoffManufactureCliOutput(contracted).receiverMaterialReview.predecessorMemberReview;
+    assert.equal(contraction.state,'coverage-contraction-needs-disposition');
+    assert.deepEqual(contraction.memberRemovalWorkspaceIds,['work']);
+    assert.deepEqual(contraction.revisedWorkspaces[0].removedMemberPaths,['material.txt']);
+    await put(path.join(dir,'work'),'material.txt','revised work');
+    const none=await build({'package-parent':parentPath});
+    assert.deepEqual([...snapshot(none).keys()],['work']);
+    assert.deepEqual([...summarizeHandoffManufactureCliOutput(none).receiverMaterialReview.predecessorMemberReview.missingWorkspaceIds].sort(),['docs','other']);
+    await assert.rejects(prepare({'package-parent':parentPath,'package-parent-workspaces':'missing'}),/workspace-selection\.unresolved:missing/);
+    await assert.rejects(prepare({'new-root':true,'package-parent-workspaces':'all'}),/package-parent\.required/);
+    await assert.rejects(prepare({'package-parent':parentPath,'package-parent-workspaces':true}),/package-parent-workspaces\.value-required/);
+    const aliasesPath=await put(dir,'aliases.json',JSON.stringify({docs:'renamed'}));
+    const renameRoot=await put(dir,'rename.json',JSON.stringify([{id:'renamed',root:path.join(dir,'docs'),workspaceTargetPath:wsPath}]));
+    const renamed=await build({'package-parent':parentPath,'package-parent-workspaces':'all','package-parent-workspace-aliases':aliasesPath,'workspace-roots':renameRoot});
+    assert.deepEqual([...snapshot(renamed).keys()].sort(),['other','renamed','work']);
+    assert.equal(snapshot(renamed).get('other'),prior.get('other'));
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+// Distinct pointerless branches are complete selected Workspace carriers,
+// never binary volumes or an implicit change to formal routed topology.
+test('pointerless siblings use exact parent identity and explicitly disjoint complete Workspace scopes', async () => {
+  const dir=await mkdtemp(path.join(tmpdir(),'tiinex-pointerless-sibling-scope-'));
+  try {
+    const wp='.topics/.workspaces/tiinex-work.workspace.md';
+    const runtime={runtimeRoot:fileURLToPath(new URL('..',import.meta.url))};
+    for (const id of ['one','two','three']) {
+      await put(path.join(dir,id),wp,workspaceMarkdown());
+      await put(path.join(dir,id),'material.txt',`exact ${id}`);
+    }
+    const roots=await put(dir,'roots.json',JSON.stringify(['two','three'].map(id=>({id,root:path.join(dir,id),workspaceTargetPath:wp}))));
+    const prepare=(id,flags)=>prepareHandoffManufactureCliCommand({surfaceCommand:'handoff',positionals:[path.join(dir,id)],flags:{'carrier-mode':'workspace','workspace-id':id,'workspace-target':wp,...flags}},runtime);
+    const build=async(id,flags)=>{const p=await prepare(id,flags);const r=manufactureRecipientRelativeHandoffPackage(p.input,p.options);assert.equal(r.status,'ready',JSON.stringify(r.findings));assert.equal(r.inspection.status,'valid');assert.equal(r.roundtrip.status,'passed');return r;};
+    const parent=await build('one',{'new-root':true,'carrier-prefix':'tiinex','workspace-roots':roots});
+    const parentPath=path.join(dir,'tiinex-001.handoff-package.zip');const parentBytes=handoffPackageV1ZipBytes(parent.bundle);await writeFile(parentPath,parentBytes);
+    const a=await build('one',{'package-parent':parentPath,'package-sibling-index':'1','package-parent-workspaces':'two'});
+    const b=await build('three',{'package-parent':parentPath,'package-sibling-index':'2','package-parent-workspaces':'three'});
+    const snapshot=r=>new Map(r.inspection.workspaces.map(w=>[w.workspaceId,w.archiveSha256]));
+    const original=snapshot(parent);assert.deepEqual([...snapshot(a).keys()].sort(),['one','two']);assert.deepEqual([...snapshot(b).keys()],['three']);
+    assert.deepEqual(new Map([...snapshot(a),...snapshot(b)]),original);
+    for (const [result,index] of [[a,1],[b,2]]) {
+      const lineage=result.inspection.carrierProjection.lineage;
+      assert.equal(lineage.dimension,`001-${index}`);assert.equal(lineage.parentDimension,'001');assert.equal(result.manufacturingEvidence.carrierAllocation.provenance.parentPackageSha256,sha256Hex(parentBytes));
+      assert.deepEqual(result.inspection.routes,[]);
+      assert.equal(result.manufacturingEvidence.carrierAllocation.siblingIndex,index);
+      assert.equal(result.manufacturingEvidence.carrierAllocation.allocationMode,'explicit-pointerless-sibling');
+      const p=path.join(dir,`tiinex-001-${index}.handoff-package.zip`);await writeFile(p,handoffPackageV1ZipBytes(result.bundle));
+      const reopened=inspectHandoffPackageV1(await loadNodePortableInput([p]));assert.equal(reopened.status,'valid');assert.equal(reopened.carrierProjection.lineage.dimension,`001-${index}`);
+      assert.equal(reopened.workspaces.length,index===1?2:1);
+    }
+    assert.deepEqual(await readFile(parentPath),Buffer.from(parentBytes));
+    for (const value of ['0','-1','1.5','2e1',true,'1000000']) await assert.rejects(prepare('one',{'package-parent':parentPath,'package-sibling-index':value}),/sibling-index.invalid/);
+    await assert.rejects(prepare('one',{'new-root':true,'package-sibling-index':'2'}),/sibling-index.requires-progression-parent/);
+    await assert.rejects(prepare('one',{'package-parent':parentPath,'package-major':true,'package-sibling-index':'2'}),/sibling-index.requires-progression-parent/);
+    const defaultChild=await build('one',{'package-parent':parentPath,'package-parent-workspaces':'all'});assert.equal(defaultChild.inspection.carrierProjection.lineage.dimension,'001-1');assert.deepEqual(snapshot(defaultChild),original);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+// Direct V1 snapshot bindings promise complete Workspace carriage. Explicit
+// bounded inputs require a different representation binding, not relabeling.
+test('direct Package V1 manufacture blocks an explicitly bounded Workspace snapshot instead of promoting it to complete', async () => {
+  const dir=await mkdtemp(path.join(tmpdir(),'tiinex-v1-bounded-guard-'));
+  try {
+    const wsPath='.topics/.workspaces/tiinex-work.workspace.md';
+    const root=path.join(dir,'work');
+    await put(root,wsPath,workspaceMarkdown());
+    await put(root,'included.txt','included');
+    await put(root,'excluded.txt','must not disappear under a complete label');
+    const scopePath=await put(dir,'scopes.json',JSON.stringify([{workspaceId:'work',coverage:'bounded',include:['included.txt']}]));
+    const runtime={runtimeRoot:fileURLToPath(new URL('..',import.meta.url))};
+    const prepared=await prepareHandoffManufactureCliCommand({surfaceCommand:'handoff',positionals:[root],flags:{'carrier-mode':'workspace','new-root':true,'workspace-id':'work','workspace-target':wsPath,'workspace-scopes':scopePath}},runtime);
+    assert.equal(prepared.input.workspaceMaterializations[0].state,'bounded');
+    assert.equal(prepared.input.workspaceMaterializations[0].entries.some(e=>e.path==='excluded.txt'),false);
+    const result=manufactureRecipientRelativeHandoffPackage(prepared.input,prepared.options);
+    assert.equal(result.status,'blocked');
+    assert.equal(result.transportExecutable,false);
+    assert.ok(result.findings.some(f=>f.code==='portable.handoff-package-v1.manufacture.workspace-direct-complete-required'));
+    assert.equal(result.inspection?.workspaces?.some(w=>w.workspaceId==='work'),false);
+  } finally {await rm(dir,{recursive:true,force:true});}
 });

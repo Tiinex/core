@@ -14,6 +14,8 @@ test('027 carried workspace orientation prefers existing work without inventing 
  assert.match(out.capabilities.workingSetDecision.package,/complete qualified necessary Workspace snapshots/);
  assert.equal(out.sessionScratch.carriedWorkspaceContinuity.preferred,'reconcile-qualified-carried-workspaces-before-choosing-new-durable-workspace');
  assert.match(out.sessionScratch.firstCheckpoint,/--package-parent/);
+ assert.match(out.capabilities.carrierContinuityDecision.continueCompleteWorkingSet.cli,/--package-parent-workspaces all/);
+ assert.match(out.capabilities.carrierContinuityDecision.continueCompleteWorkingSet.meaning,/only when/i);
  assert.match(out.sessionScratch.firstCheckpoint,/--new-root only/);
 });
 test('027 blank bootstrap preserves early disposable scratch without pretending it is a durable project',()=>{

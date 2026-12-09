@@ -21,22 +21,17 @@ export async function runCatalogCli(parsed = {}, runtime = {}) {
         basis: String(runtime?.runtimeInitialization?.discoveryBasis || 'runtime-selected-content-sources')
       })
     : bundled;
+  const schemaRuntime = runtime?.runtimeInitialization?.schemaRuntime || null;
+  const schemaQuery = String(parsed?.flags?.query || '').trim().toLowerCase();
+  const schemaEntries = catalogSchemaEntries(schemaRuntime);
+  const schemaMatches = schemaQuery ? schemaEntries.filter((entry) => [entry.schemaId,entry.label,entry.summary].some((value) => value.toLowerCase().includes(schemaQuery))) : schemaEntries;
+  // Focus the existing registry projection before enumerating unrelated Entry,
+  // Process, Scaffold and documentation catalogs. No second schema resolver.
+  if (parsed?.flags?.view !== undefined || parsed?.flags?.['schema-ids'] !== undefined) return projectSchemaSelection(parsed, runtime, schemaRuntime, schemaEntries, schemaMatches);
   const entries = projectPortableEntryCatalog({ contentSources });
   const processes = projectPortableProcessCatalog({ contentSources });
   const documentation = projectPortableDocumentationCatalog(contentSources);
   const scaffolds = projectPortableScaffoldCatalog({ contentSources });
-  const schemaRuntime = runtime?.runtimeInitialization?.schemaRuntime || null;
-  const schemaQuery = String(parsed?.flags?.query || '').trim().toLowerCase();
-  const visibleModules = schemaRuntime?.status === 'ready' || schemaRuntime?.status === 'degraded' ? schemaRegistry.modules : [];
-  const schemaEntries = visibleModules.map((module) => Object.freeze({
-    schemaId: String(module.id || ''),
-    label: String(module.label || module.id || ''),
-    summary: String(module.summary || ''),
-    parentSchemaId: String(module.parentSchemaId || ''),
-    sourcePath: String(module.binding?.sourcePath || ''),
-    discoverability: 'selected-runtime-schema-not-applicability'
-  })).filter((entry) => entry.schemaId).sort((a,b) => a.schemaId.localeCompare(b.schemaId));
-  const schemaMatches = schemaQuery ? schemaEntries.filter((entry) => [entry.schemaId,entry.label,entry.summary].some((value) => value.toLowerCase().includes(schemaQuery))) : schemaEntries;
   const schemas = Object.freeze({
     state: schemaRuntime?.status || (contentSources.some((source) => (source.entries || []).some((entry) => entry.surface === '.schemas')) ? 'available-not-initialized' : 'not-present'),
     total: Number(schemaRuntime?.schemas?.total || 0),
@@ -82,6 +77,46 @@ export async function runCatalogCli(parsed = {}, runtime = {}) {
   return parsed?.flags?.brief === true ? projectBriefCatalog(result, runtime, schemaQuery) : result;
 }
 
+function catalogSchemaEntries(schemaRuntime) {
+  const visibleModules = schemaRuntime?.status === 'ready' || schemaRuntime?.status === 'degraded' ? schemaRegistry.modules : [];
+  return visibleModules.map((module) => Object.freeze({
+    schemaId: String(module.id || ''), label: String(module.label || module.id || ''), summary: String(module.summary || ''),
+    parentSchemaId: String(module.parentSchemaId || ''), sourcePath: String(module.binding?.sourcePath || ''),
+    discoverability: 'selected-runtime-schema-not-applicability'
+  })).filter((entry) => entry.schemaId).sort((a,b) => a.schemaId.localeCompare(b.schemaId));
+}
+
+function projectSchemaSelection(parsed, runtime, schemaRuntime, schemaEntries, schemaMatches) {
+  const flags=parsed.flags || {};
+  const schema='tiinex.portable.reusable-content-catalog.v1';
+  const reject=(reason,detail='')=>({schema,projection:'schema-selection',status:'blocked',reason,detail});
+  const allowed=new Set(['view','schema-ids','query','json','compact','brief','content-sources','content-roots']);
+  if (flags.view!=='schemas' || Object.keys(flags).some(k=>!allowed.has(k)) || (parsed.positionals||[]).length || (parsed.repeatedFlags||[]).length || ['json','compact','brief'].some(k=>flags[k]!==undefined&&flags[k]!==true)) return reject('schema-selection-arguments-invalid');
+  const idValue=flags['schema-ids'];const queryValue=flags.query;
+  if ((idValue===undefined)===(queryValue===undefined)) return reject('schema-selection-one-selector-required','Use --schema-ids <id,...> OR --query <term>.');
+  let requested=[], entries=[];
+  if(idValue!==undefined) {
+    if(typeof idValue!=='string') return reject('schema-selection-ids-invalid');
+    requested=idValue.split(',').map(s=>s.trim());
+    if(!requested.length || requested.length>12 || new Set(requested).size!==requested.length || requested.some(s=>!s||s.length>200||/[\s\x00-\x1f]/.test(s))) return reject('schema-selection-ids-invalid','Use one to twelve distinct exact schema IDs.');
+    const byId=new Map(schemaEntries.map(e=>[e.schemaId,e])); entries=requested.map(id=>byId.get(id)).filter(Boolean);
+  } else {
+    if(typeof queryValue!=='string'||!queryValue.trim()||queryValue.trim().length>256) return reject('schema-selection-query-invalid');
+    entries=schemaMatches;
+  }
+  if(!['ready','degraded'].includes(schemaRuntime?.status)) return reject('schema-selection-runtime-unavailable','Initialize a qualified selected schema runtime.');
+  const missing=requested.filter(id=>!entries.some(e=>e.schemaId===id));
+  const shown=entries.slice(0,20);
+  const guideArgs=['--schema','<selected-schema-id>','--task','create','--brief'];
+  // Preserve explicit runtime content selection, not just registry labels.
+  for(const key of ['content-sources','content-roots']) if(flags[key]!==undefined) guideArgs.push('--'+key,String(flags[key]));
+  return {schema,projection:'schema-selection',status:missing.length?'blocked':schemaRuntime.status==='degraded'?'ready-with-degraded-schema-runtime':'ready',
+    ...(missing.length?{reason:'requested-schema-unavailable'}:{}),
+    schemas:{state:schemaRuntime.status,total:schemaRuntime.schemas?.total||schemaEntries.length,matching:entries.length,shown:shown.length,omitted:entries.length-shown.length,requested,missing,entries:shown},
+    navigation:{schemaGuide:{invocation:projectPortableCliOperation(runtime,'schema-guide',guideArgs).invocation},narrowQuery:entries.length>shown.length?'Narrow the query or select exact IDs. Full existing catalog remains available.':null},
+    boundary:'Selected-runtime registry labels, summaries, declared parent IDs and schema source paths only. Explicit IDs are compared without ranking; a query is a bounded substring filter. Missing IDs do not establish global absence; no applicability, semantic choice, historical equivalence, authority or creation qualification is inferred. Read the actual selected creation contract before authoring.'};
+}
+
 // Keep the full existing catalog contract available for integrations. The brief
 // view is a navigation projection, never a second resolver or a currentness oracle.
 export function projectBriefCatalog(catalog = {}, runtime = {}, query = '') {
@@ -112,7 +147,7 @@ export function projectBriefCatalog(catalog = {}, runtime = {}, query = '') {
       fullCatalog: projectPortableCliOperation(runtime, 'catalog', ['--json']),
       readExact: projectPortableCliOperation(runtime, 'read-content', ['--source', '<source-id>', '--path', '<artifact-or-source-path>']),
       planScaffold: projectPortableCliOperation(runtime, 'plan-scaffold', ['--root', '<explicit-local-workspace-root>', '--handles', '<comma-separated-exact-handles>']),
-      schemaGuide: projectPortableCliOperation(runtime, 'schema-guide', ['--schema', '<schema-id>']),
+      schemaGuide: projectPortableCliOperation(runtime, 'schema-guide', ['--schema', '<schema-id>', '--task', 'create', '--brief']),
       boundary: 'Choose only relevant reusable content; read the exact source before applying guidance. Plan is read-only and never authorizes apply.'
     }),
     capabilities: catalog.capabilities,
@@ -121,6 +156,10 @@ export function projectBriefCatalog(catalog = {}, runtime = {}, query = '') {
 }
 
 export function formatCatalogHuman(result = {}) {
+  if (result.projection==='schema-selection') {
+    const selected=result.schemas||{};
+    return ['Tiinex schema selection',`State: ${result.status}${result.reason?' ('+result.reason+')':''}`,result.detail||'',`Matching: ${selected.matching||0}; shown: ${selected.shown||0}; omitted: ${selected.omitted||0}`,...(selected.entries||[]).map(s=>`- ${s.schemaId} — ${s.label}: ${s.summary} (Parent: ${s.parentSchemaId||'none'})`),...(selected.missing||[]).map(id=>`- Missing: ${id}`),result.boundary||''].filter(Boolean).join('\n');
+  }
   const lines = [
     'Tiinex Reusable Content',
     '',

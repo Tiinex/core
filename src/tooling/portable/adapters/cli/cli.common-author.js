@@ -21,6 +21,10 @@ import { qualifyReductionSourceContext } from '../../reduction/reduction.sourceC
 import { projectPortableAuthoringParent } from '../../editor/authoring.parent.js';
 import { readAuthorSnapshot, assertAuthorSnapshot, commitQualifiedAuthor } from '../node/author.transaction.js';
 import { inspectPendingLocalTransaction } from '../node/lineage.maintenance.transaction.js';
+import { discoverWorkspaceArtifactCandidates } from '../node/workspaceArtifact.discovery.js';
+import { inspectPortableLineageIntegrity } from '../../lineage/lineage.integrity.plan.js';
+import { projectPortableCliOperation } from './cli.invocation.js';
+import { projectPortableEditorAssistance } from '../../editor/editor.assistance.js';
 
 const STATE_RELATIVE_PATH = '.tiinex/continuation.json';
 async function assertAuthorUnlocked(workspaceRoot) {
@@ -35,7 +39,7 @@ const AUTHOR_FLAGS = new Set([
   'workspace', 'root', 'schema', 'path', 'directory', 'dir', 'body', 'content',
   'title', 'summary', 'why', 'authors', 'created-at', 'status', 'transition',
   'parent', 'no-parent', 'parent-source', 'parent-file', 'parent-reference', 'parent-permalink',
-  'historical-parent-proof', 'overwrite', 'preflight', 'validate-only', 'keep-invalid',
+  'historical-parent-proof', 'overwrite', 'revision-review', 'preflight', 'validate-only', 'keep-invalid',
   'max-files', 'max-text-bytes', 'expected-absolute-path',
   'json', 'compact', 'full', 'content-sources', 'content-roots', 'decision-context'
 ]);
@@ -136,6 +140,7 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
   }
   if (artifactRelativePath.toLowerCase().startsWith('.tiinex/') || (parentPath && (artifactPath === parentPath || (process.platform === 'win32' && artifactPath.toLowerCase() === parentPath.toLowerCase())))) throw Error('portable.cli.author.path.conflict');
   const predecessor = exactPredecessor || await readAuthorSnapshot(workspaceRoot, artifactRelativePath);
+  if (Object.hasOwn(flags, 'revision-review') && (!flags.overwrite || predecessor.bytes === null || typeof flags['revision-review'] !== 'string' || !flags['revision-review'].trim())) throw Error('portable.cli.author.revision-review.requires-existing-overwrite');
   if (predecessor.bytes !== null && (!flags.overwrite || !exactPredecessor)) throw Error(`portable.cli.author.path.exists:${artifactRelativePath}`);
   const implicitParentSnapshot = implicitOverwriteParent?.reference && !parentSource
     ? await readAuthorSnapshot(workspaceRoot, implicitOverwriteParent.reference)
@@ -182,7 +187,11 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     throw new Error(`portable.cli.author.parent.schema-revision-unqualified:${parentSchemaId}: A declared immutable Parent Current Schema target does not match the qualified current registered Parent schema authority. Verify exact historical schema bytes through the designated read-only historical-schema workflow; do not infer equivalence from the schema ID or child contract.`);
   }
   const summary = String(flags.summary || title).trim();
-  const authors = String(flags.authors || state?.roleLabel || '').trim();
+  // Omission is different from an invalid explicit attribution. Preserve the
+  // existing qualified continuation default, but never invent authors from a
+  // Workspace descriptor. The shared renderer permits an omitted Authors field.
+  if (Object.hasOwn(flags, 'authors') && (typeof flags.authors !== 'string' || !flags.authors.trim() || /[\r\n]/.test(flags.authors))) throw Error('portable.cli.author.authors.invalid: supply a nonempty one-line author or omit --authors');
+  const authors = String(flags.authors || state?.roleLabel || '').trim() || undefined;
   const why = Object.prototype.hasOwnProperty.call(flags, 'why') ? String(flags.why || '').trim() : '';
   const status = String(flags.status || 'ready/local').trim();
   const preflightOnly = flags.preflight === true || flags['validate-only'] === true;
@@ -197,7 +206,7 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     authors,
     why,
     status,
-    createdAt: flags['created-at'] || new Date()
+    createdAt: flags['created-at'] || (predecessor.bytes !== null ? parseArtifactMarkdown(predecessor.bytes.toString('utf8')).envelope?.current?.createdAt : null) || new Date()
   });
   if (implicitOverwriteParent) assertImplicitOverwriteParent(implicitOverwriteParent, markdown);
   const referenceQualification = await qualifyLocalCreationReferences({ contract, markdown, workspaceRoot, artifactRelativePath });
@@ -274,11 +283,19 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
       stage,
       findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
       actionableFindings,
+      schemaGuide: projectPortableCliOperation(runtime, 'schema-guide', ['--schema', schemaId, '--task', 'create', '--brief']),
       nextAction: actionableFindings[0]?.nextAction || 'Resolve the reported schema/continuity finding, then rerun the same author command. No invalid durable artifact was retained.',
       boundary: 'Common-path authoring composes the shared renderer, c14n-v2 sealing, runtime audit, and staging qualification. It may write only the requested local Workspace artifact and runtime-only .tiinex continuation state; it performs no remote mutation.'
     });
   }
+  const revision = predecessor.bytes !== null ? await projectAuthorRevisionImpact({ workspaceRoot, artifactRelativePath, predecessor, markdown, runtime, full: flags.full === true }) : null;
+  const revisionImpact = revision?.receipt || null;
+  const reviewedRevision = flags['revision-review'] ? await qualifyReviewedRevision({ workspaceRoot, revision, reviewPath: flags['revision-review'] }) : null;
   if (preflightOnly) {
+    const revisionContinuation = projectRevisionContinuation({ runtime, flags, workspaceRoot, artifactRelativePath, artifactPath, bodyPath, revisionImpact, reviewedRevision });
+    const creationContinuation = predecessor.bytes === null
+      ? projectCreationContinuation({ runtime, flags, workspaceRoot, artifactRelativePath, artifactPath, bodyPath, title, parentReference })
+      : null;
     return Object.freeze({
       schema: 'tiinex.portable.common-author.result.v1',
       operation: 'author',
@@ -287,7 +304,11 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
       artifact: Object.freeze({ path: artifactRelativePath, absolutePath: artifactPath, schemaId, written: false, predecessor: predecessorReceipt, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, preflight: true }),
       qualification: Object.freeze({ audit: audit.status, stage: stage.status, exportReady: Boolean(stage?.stagedArtifact?.qualification?.exportReady) }),
       findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
-      nextAction: 'Compare workspaceRoot, artifact.absolutePath and parentPath with your intended owner, destination and Parent. If correct, run the same author command without --preflight; optionally bind the preflight destination with --expected-absolute-path. No candidate was published; the predecessor and continuation state were preserved.',
+      ...(revisionImpact ? { revisionImpact } : {}),
+      ...(reviewedRevision ? { revisionReview: { state: 'qualified-preflight', ...reviewedRevision.receipt } } : {}),
+      ...(revisionContinuation ? { revisionContinuation } : {}),
+      ...(creationContinuation ? { creationContinuation } : {}),
+      nextAction: revisionContinuation?.nextAction || creationContinuation?.nextAction || (revisionImpact && revisionImpact.state !== 'no-byte-change' ? 'Review the bounded revisionImpact and semantic consequences before committing. No loaded Parent descendant impact was identified; this is not whole-Workspace readiness or complete dependency coverage. If justified, rerun without --preflight and re-inspect actual continuity before delivery.' : 'Compare workspaceRoot, artifact.absolutePath and parentPath with your intended owner, destination and Parent. If correct, run the same author command without --preflight; optionally bind the preflight destination with --expected-absolute-path. No candidate was published; the predecessor and continuation state were preserved.'),
       boundary: 'Pre-author qualification uses the exact normal renderer, c14n-v2 sealing, audit, and staging path, without publishing a candidate, and leaves predecessor and continuation state unchanged. It performs no remote mutation.'
     });
   }
@@ -296,7 +317,10 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     lastAuthoredSchemaId: schemaId,
     ...(schemaId === 'tiinex.handoff.v1' ? { returnHandoffPath: artifactRelativePath } : {})
   });
-  await commitQualifiedAuthor({ workspaceRoot, artifact: predecessor, state: stateSnapshot, markdown, stateMarkdown: `${JSON.stringify(updatedState, null, 2)}\n`, validateInputs: verifySourceInputs });
+  await commitQualifiedAuthor({ workspaceRoot, artifact: predecessor, state: stateSnapshot, markdown, stateMarkdown: `${JSON.stringify(updatedState, null, 2)}\n`, dependentChanges: reviewedRevision?.changes || [], validateInputs: async () => {
+    await verifySourceInputs();
+    if (reviewedRevision && (await revisionScope(workspaceRoot)).scopeSha256 !== reviewedRevision.receipt.scopeSha256) throw Error('portable.cli.author.revision-review.scope-drift');
+  } });
   return Object.freeze({
     schema: 'tiinex.portable.common-author.result.v1',
     operation: 'author',
@@ -305,12 +329,185 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     artifact: Object.freeze({ path: artifactRelativePath, absolutePath: artifactPath, schemaId, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, written: true, predecessor: Object.freeze({ present: predecessor.bytes !== null, disposition: predecessor.bytes === null ? 'created' : predecessor.bytes.equals(Buffer.from(markdown, 'utf8')) ? 'unchanged' : 'replaced' }) }),
     qualification: Object.freeze({ audit: audit.status, stage: stage.status, exportReady: Boolean(stage?.stagedArtifact?.qualification?.exportReady) }),
     findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
-    nextAction: schemaId === 'tiinex.handoff.v1'
+    ...(revisionImpact ? { revisionImpact } : {}),
+    ...(reviewedRevision ? { revisionReview: { state: 'committed-reviewed-local-closure', ...reviewedRevision.receipt } } : {}),
+    nextAction: reviewedRevision ? 'The explicitly reviewed local Parent closure was committed in one recoverable transaction. Re-inspect actual lineage and semantic dependencies before delivery; no external closure or semantic acceptance is inferred.' : revisionImpact && revisionImpact.state !== 'no-byte-change'
+      ? 'Existing artifact revised. Review the projected local impact and re-inspect actual affected lineage before delivery. No descendant was rewritten or semantically approved.'
+      : schemaId === 'tiinex.handoff.v1'
       ? `Run handoff ${workspaceRoot} to manufacture the canonical full-source return; the Handoff path and received parent carrier are already carried forward.`
-      : `Author the next result artifact with --parent ${artifactRelativePath}; Tooling will preserve and reseal exact local continuity.`,
+      : 'Continue at the actual semantic owner. Use an exact existing --path with --overwrite to improve an existing unit, or explicitly select a qualified Parent (or --no-parent for an independent subject) when a new artifact is justified.',
     continuationState: Object.freeze({ path: path.join(workspaceRoot, STATE_RELATIVE_PATH), returnHandoffPath: updatedState.returnHandoffPath || '' }),
     boundary: 'Common-path authoring composes the shared renderer, c14n-v2 sealing, runtime audit, and staging qualification. It may write only the requested local Workspace artifact and runtime-only .tiinex continuation state; it performs no remote mutation.'
   });
+}
+
+
+// A directory allocation is a proposal, not a reservation. In particular,
+// an ordinary source-basis asset written at the proposed dimension changes
+// the conservative directory allocation. Project the exact selected artifact
+// path and Parent so the actor can intentionally create the matching artifact
+// after its assets, without a new allocation or an implicit Parent change.
+function projectCreationContinuation({ runtime, flags, workspaceRoot, artifactRelativePath, artifactPath, bodyPath, title, parentReference }) {
+  const excluded = new Set(['workspace','root','path','directory','dir','body','content','preflight','validate-only','keep-invalid','overwrite','revision-review','expected-absolute-path','parent','no-parent','title']);
+  const fileInputs = new Set(['parent-source','parent-file','historical-parent-proof','decision-context']);
+  const args = [workspaceRoot, '--path', artifactRelativePath, '--body', path.resolve(bodyPath), '--expected-absolute-path', artifactPath, '--title', title, ...(parentReference ? ['--parent', parentReference] : ['--no-parent'])];
+  for (const [key,value] of Object.entries(flags)) {
+    if (excluded.has(key) || value === false || value == null) continue;
+    args.push('--'+key);
+    if (value !== true) args.push(fileInputs.has(key) ? path.resolve(String(value)) : String(value));
+  }
+  return Object.freeze({ state:'exact-local-creation-proposed',
+    apply:projectPortableCliOperation(runtime,'author',args),
+    nextAction:'Compare the resolved Workspace, exact path and Parent with your intended owner. If appropriate, materialize independently useful assets first at the selected dimension, update the body references, then use creationContinuation.apply (or append --preflight for another check). Do not rerun directory allocation to create the same artifact: the asset can advance it. The exact path is a proposal, not a reservation; check for competing occupants before apply.',
+    boundary:'Invocation projection only: no reservation, permission, semantic ownership, or preapproval of changed body, Parent or assets. The ordinary author operation independently requalifies its actual inputs and rejects an occupied exact path; no overwrite is projected. Existing allocation and schema rules are unchanged.' });
+}
+
+// Prefer the existing explicitly reviewed transaction when preflight has found
+// a loaded local Parent closure. A successful artifact preflight alone does not
+// qualify a subsequent ordinary overwrite of that closure. Keep the low-level
+// author operation available, but never project it as the ready reviewed path.
+function projectRevisionContinuation({ runtime, flags, workspaceRoot, artifactRelativePath, artifactPath, bodyPath, revisionImpact, reviewedRevision }) {
+  if (!revisionImpact || ['no-byte-change', 'no-loaded-parent-descendant-impact'].includes(revisionImpact.state)) return null;
+  const plan = revisionImpact.closureReview;
+  const boundary = 'Invocation projection only. No semantic decision, external dependency coverage, authority or mutation is inferred. The author transaction independently requalifies the exact candidate, scope and explicit review before committing.';
+  if (plan?.state !== 'review-required') return Object.freeze({ state: 'inspect-before-revision', nextAction: 'No reviewed local closure is qualified. Inspect revisionImpact.nextOperations and the reported reason; resolve actual ownership, dependencies and continuity before choosing an appropriate mutation. Artifact preflight is not delivery readiness.', boundary });
+  // Retain every effective author input, using the exact resolved target/body.
+  // Use invocation.args (not shell interpolation) for paths containing spaces.
+  const excluded = new Set(['workspace','root','path','directory','dir','body','content','preflight','validate-only','keep-invalid','revision-review','expected-absolute-path','full']);
+  const fileInputs = new Set(['parent-source','parent-file','historical-parent-proof','decision-context']);
+  const args = [workspaceRoot, '--path', artifactRelativePath, '--body', path.resolve(bodyPath), '--expected-absolute-path', artifactPath];
+  for (const [key,value] of Object.entries(flags)) {
+    if (excluded.has(key) || value === false || value == null) continue;
+    args.push('--'+key);
+    if (value !== true) args.push(fileInputs.has(key) ? path.resolve(String(value)) : String(value));
+  }
+  if (plan.detailTruncated && !reviewedRevision) return Object.freeze({ state:'full-review-plan-required', planSha256:plan.planSha256,
+    inspectFullPlan:projectPortableCliOperation(runtime,'author',[...args,'--preflight','--full']),
+    nextAction:'The bounded plan is truncated. Run revisionContinuation.inspectFullPlan to obtain every exact row before making semantic review decisions. Do not commit the unreviewed revision.',boundary });
+  const reviewPath = reviewedRevision ? path.resolve(flags['revision-review']) : '<explicit-reviewed-plan.json>';
+  const applyArgs = [...args,'--revision-review',reviewPath,...(flags.full === true ? ['--full'] : [])];
+  return Object.freeze({ state:reviewedRevision?'review-qualified-preflight':'explicit-semantic-review-required', planSha256:plan.planSha256,
+    ...(!reviewedRevision?{reviewInput:'Replace <explicit-reviewed-plan.json> with your actual reviewed input file. Follow revisionImpact.closureReview.approvalInput. Every named descendant needs an explicit semantic disposition; Tooling does not supply or approve one.'}:{}),
+    applyReviewed:projectPortableCliOperation(runtime,'author',applyArgs),
+    nextAction:reviewedRevision?'The explicit review qualifies against this exact preflight. If still justified, use revisionContinuation.applyReviewed; it rechecks the input and scope and commits the reviewed local closure together. Re-inspect actual continuity before delivery.':'Review the actual proposed meaning and every exact descendant in revisionImpact.closureReview. If justified, prepare the explicit review input and use revisionContinuation.applyReviewed with its real path. Do not commit an ordinary unreviewed overwrite as the reviewed continuation.', boundary });
+}
+
+// Reuse the canonical .topics candidate discovery and shared integrity inspector.
+// Compare the preimage with an in-memory overlay, never mutate dependents or
+// claim closure beyond the discovered local candidates. Archive members,
+// ordinary links and external Workspaces are not traversed by this projection.
+async function projectAuthorRevisionImpact({ workspaceRoot, artifactRelativePath, predecessor, markdown, runtime, full }) {
+  const beforeSha256 = sha256Hex(predecessor.bytes);
+  const afterSha256 = sha256Hex(utf8Bytes(markdown));
+  const boundary = 'Read-only projection of discovered local .topics/*.trace.md candidates and the exact selected artifact. Not full semantic dependency coverage, approval, authority, or proof of deliverable readiness. The projection precedes commit; re-inspect actual bytes after a write. No automatic descendant refresh.';
+  if (beforeSha256 === afterSha256) return { receipt: Object.freeze({ state: 'no-byte-change', beforeSha256, afterSha256, boundary }) };
+  const actions = Object.freeze({
+    relations: projectPortableCliOperation(runtime, 'project-lineage-relation-neighborhood', [workspaceRoot, '--focus', artifactRelativePath, '--coverage', 'bounded', '--depth', '2']),
+    integrity: projectPortableCliOperation(runtime, 'lineage-integrity-project', [workspaceRoot]),
+    editorAssistance: projectPortableCliOperation(runtime, 'project-editor-assistance', [workspaceRoot, '--focus', artifactRelativePath, '--include-descendant-repair'])
+  });
+  try {
+    const { discovered, scopeSha256 } = await revisionScope(workspaceRoot);
+    const source = discovered.files.find(file => file.path === artifactRelativePath);
+    if (source && sha256Hex(utf8Bytes(source.content)) !== beforeSha256) throw Error('selected-source-drift');
+    const files = discovered.files.filter(file => file.path !== artifactRelativePath);
+    const old = { path: artifactRelativePath, content: predecessor.bytes.toString('utf8'), sourceMode: 'portable-node-local' };
+    if (sha256Hex(utf8Bytes(old.content)) !== beforeSha256) throw Error('selected-source-not-lossless-utf8');
+    const before = inspectPortableLineageIntegrity({ files: [...files, old] });
+    const after = inspectPortableLineageIntegrity({ files: [...files, { ...old, content: markdown }] });
+    const selected = before.artifacts.find(a => a.path === artifactRelativePath);
+    if (!selected || !after.artifacts.some(a => a.path === artifactRelativePath)) throw Error('selected-artifact-not-indexed');
+    const oldByPath = new Map(before.artifacts.map(a => [a.path, a]));
+    const changed = after.artifacts.filter(a => a.path !== artifactRelativePath && (a.state !== oldByPath.get(a.path)?.state || a.parentTarget?.state !== oldByPath.get(a.path)?.parentTarget?.state)).map(a => ({ path: a.path, before: oldByPath.get(a.path)?.state || 'unknown', after: a.state, parentTarget: a.parentTarget?.state, reason: a.reasons?.[0] || '' }));
+    const descendants = selected.downstreamDescendants.map(d => ({path: d.path, depth: d.depth}));
+    const closure = projectReviewedClosure({ source, discovered, before, after, selected, old, markdown, artifactRelativePath, scopeSha256, beforeSha256, afterSha256 });
+    const max = full ? Infinity : 40;
+    const closureReceipt = closure.plan ? { ...closure.plan, descendants: closure.plan.descendants.slice(0,max), detailTruncated: closure.plan.descendants.length > max } : { state: 'unavailable', reason: closure.reason };
+    return { plan: closure.plan, replacements: closure.replacements, receipt: Object.freeze({ state: changed.length || descendants.length ? 'review-required' : 'no-loaded-parent-descendant-impact', beforeSha256, afterSha256,
+      coverage: 'bounded-local-topics-candidates', scannedTraceFiles: discovered.scannedTraceFiles, inspectedArtifacts: before.artifacts.length,
+      affectedCount: changed.length, descendantCount: descendants.length,
+      affected: changed.slice(0, max), descendants: descendants.slice(0, max), detailTruncated: changed.length > max || descendants.length > max,
+      closureReview: closureReceipt, nextOperations: actions, boundary }) };
+  } catch (error) {
+    return { receipt: Object.freeze({ state: 'unavailable', reason: String(error?.message || error), beforeSha256, afterSha256, nextOperations: actions, boundary }) };
+  }
+}
+
+async function revisionScope(workspaceRoot) {
+  const discovered = await discoverWorkspaceArtifactCandidates({ workspaceRoot });
+  const members = discovered.files.map(f => { const sha256 = sha256Hex(utf8Bytes(f.content)); if (!f.representationKey.endsWith(':'+sha256)) throw Error('local-topics-source-not-lossless-utf8:'+f.path); return { path: f.path, sha256 }; }).sort((a,b) => a.path.localeCompare(b.path));
+  return { discovered, scopeSha256: sha256Hex(utf8Bytes(JSON.stringify({scannedTraceFiles: discovered.scannedTraceFiles, members}))) };
+}
+
+// The existing deterministic editor assistance already qualifies a loaded
+// descendant-only repair. Compose it with the author overlay, but require a
+// separate explicit semantic decision for every exact replacement. It may
+// never repair an already unhealthy branch as an incidental effect.
+function projectReviewedClosure({ source, discovered, before, after, selected, old, markdown, artifactRelativePath, scopeSha256, beforeSha256, afterSha256 }) {
+  const unavailable = reason => ({ reason });
+  if (!selected.downstreamDescendants.length) return unavailable('no-loaded-descendants');
+  if (!source || discovered.scannedTraceFiles !== discovered.files.length) return unavailable('scope-not-fully-recognized-local-topics-traces');
+  const next = after.artifacts.find(a => a.path === artifactRelativePath);
+  const oldParsed = parseArtifactMarkdown(old.content), newParsed = parseArtifactMarkdown(markdown);
+  if (selected.state !== 'healthy' || next?.state !== 'healthy') return unavailable('focus-lineage-not-healthy');
+  if (oldParsed.envelope?.current?.schema?.id !== newParsed.envelope?.current?.schema?.id || oldParsed.envelope?.current?.createdAt !== newParsed.envelope?.current?.createdAt || JSON.stringify(oldParsed.envelope?.parent) !== JSON.stringify(newParsed.envelope?.parent)) return unavailable('focus-identity-or-parent-changed');
+  const known = new Map(before.artifacts.map(a => [a.path,a]));
+  if (selected.downstreamDescendants.some(d => known.get(d.path)?.state !== 'healthy')) return unavailable('pre-existing-descendant-integrity-findings');
+  const overlay = discovered.files.map(f => f.path === artifactRelativePath ? { ...f, content: markdown } : f);
+  const editor = projectPortableEditorAssistance({ files: overlay, focusPath: artifactRelativePath, includeDescendantRepair: true });
+  const repair = editor.documents?.[0]?.actions?.find(a => a.id === 'refresh-descendant-integrity');
+  if (!repair?.replacements?.length || repair.sourceSha256 !== afterSha256) return unavailable('shared-descendant-repair-not-qualified');
+  const originals = new Map(discovered.files.map(f => [f.path,f.content]));
+  const descendants = new Set(selected.downstreamDescendants.map(d => d.path));
+  const rows=[];
+  const prefix = text => text.slice(0,text.lastIndexOf('\n# Continuity Integrity'));
+  for (const r of repair.replacements) {
+    const original = originals.get(r.path);
+    if (!descendants.has(r.path) || !original || !original.includes('\n# Continuity Integrity') || !r.replacementMarkdown.includes('\n# Continuity Integrity') || sha256Hex(utf8Bytes(original)) !== r.sourceSha256 || prefix(original) !== prefix(r.replacementMarkdown)) return unavailable('descendant-replacement-not-exact-footer-only');
+    rows.push({ path:r.path, beforeSha256:r.sourceSha256, afterSha256:sha256Hex(utf8Bytes(r.replacementMarkdown)) });
+  }
+  if (new Set(rows.map(r=>r.path)).size !== rows.length) return unavailable('duplicate-replacement');
+  const identity = { focus:artifactRelativePath, beforeSha256, afterSha256, scopeSha256, descendants: rows };
+  const plan = Object.freeze({ state:'review-required', ...identity, planSha256:sha256Hex(utf8Bytes(JSON.stringify(identity))), descendantCount: rows.length,
+    approvalInput: 'Use --revision-review <review.json> only after reviewing the actual changed meaning and each listed existing descendant. Choose exact row review (focus, beforeSha256, afterSha256, scopeSha256, descendants with exact path/beforeSha256/afterSha256) or compact group review (planSha256, groups with explicit paths arrays). Each row or group needs semanticDisposition (qualified-semantic-decision or representation-only), semanticAuthority and reason; group only genuinely shared reviewed meaning. Every exact path must be named once, no wildcard or automatic all approval. Supply --full if rows are truncated. Without review, ordinary authoring does not refresh descendants.' });
+  return { plan, replacements: repair.replacements };
+}
+
+async function qualifyReviewedRevision({ workspaceRoot, revision, reviewPath }) {
+  const plan = revision?.plan;
+  if (!plan || !revision.replacements?.length) throw Error('portable.cli.author.revision-review.no-qualified-local-closure');
+  const review = JSON.parse(await readFile(path.resolve(reviewPath),'utf8'));
+  const reject = () => { throw Error('portable.cli.author.revision-review.stale-or-incomplete-explicit-approval'); };
+  if (!review || typeof review!=='object' || (Array.isArray(review.descendants) && Array.isArray(review.groups))) reject();
+  const grouped = Array.isArray(review.groups);
+  const byPath = new Map();
+  if (grouped) {
+    if (review.planSha256 !== plan.planSha256 || Object.hasOwn(review,'descendants')) reject();
+    const exact = new Map(plan.descendants.map(r=>[r.path,r]));
+    for (const group of review.groups) {
+      if (!Array.isArray(group?.paths) || !group.paths.length) reject();
+      for (const p of group.paths) {
+        if (typeof p!=='string' || !exact.has(p) || byPath.has(p)) reject();
+        byPath.set(p,{ ...exact.get(p), semanticDisposition:group.semanticDisposition, semanticAuthority:group.semanticAuthority, reason:group.reason });
+      }
+    }
+  } else {
+    if (['focus','beforeSha256','afterSha256','scopeSha256'].some(k=>review[k]!==plan[k]) || !Array.isArray(review.descendants) || review.descendants.length!==plan.descendants.length) reject();
+    for (const a of review.descendants) { if (!a || byPath.has(a.path)) reject(); byPath.set(a.path,a); }
+  }
+  if (byPath.size !== plan.descendants.length) reject();
+  const decisions=[];
+  const changes=[];
+  for (const row of plan.descendants) {
+    const decision=byPath.get(row.path);
+    if (!decision || row.beforeSha256!==decision.beforeSha256 || row.afterSha256!==decision.afterSha256 || !['qualified-semantic-decision','representation-only'].includes(decision.semanticDisposition) || typeof decision.semanticAuthority!=='string' || !decision.semanticAuthority.trim() || typeof decision.reason!=='string' || !decision.reason.trim()) reject();
+    const snapshot=await readAuthorSnapshot(workspaceRoot,row.path);
+    const replacement=revision.replacements.find(r=>r.path===row.path);
+    if (snapshot.bytes===null || sha256Hex(snapshot.bytes)!==row.beforeSha256 || !replacement || sha256Hex(utf8Bytes(replacement.replacementMarkdown))!==row.afterSha256) reject();
+    changes.push({ snapshot, markdown:replacement.replacementMarkdown });
+    decisions.push({ ...row, semanticDisposition:decision.semanticDisposition, semanticAuthority:decision.semanticAuthority, reason:decision.reason });
+  }
+  return { changes, receipt: { focus:plan.focus, beforeSha256:plan.beforeSha256, afterSha256:plan.afterSha256, scopeSha256:plan.scopeSha256, planSha256:plan.planSha256, ...(grouped ? { descendants:plan.descendants, reviewGroups:review.groups.map(g=>({paths:g.paths,semanticDisposition:g.semanticDisposition,semanticAuthority:g.semanticAuthority,reason:g.reason})) } : { descendants:decisions }), boundary:'Explicit local review statements are supplied by the caller; Tooling verifies exact scope and byte bindings, not the truth or authorization of semantic decisions.' } };
 }
 
 

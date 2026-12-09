@@ -35,6 +35,14 @@ export function manufactureHandoffPackageV1Direct(input = {}, options = {}) {
   for (let workspaceIndex = 0; workspaceIndex < (input.workspaceMaterializations || []).length; workspaceIndex += 1) {
     const raw = input.workspaceMaterializations[workspaceIndex];
     const workspaceId = String(raw.id || '').trim();
+    // The direct snapshot shortcut only owns complete Workspace carriage.
+    // A qualified bounded representation requires the separate Workspace
+    // Representation binding/closure; a subset cannot be relabeled complete.
+    const declaredCoverage = [raw.state, raw.materialization, raw.coverage].map(value => String(value || '').trim().toLowerCase()).filter(Boolean);
+    if (declaredCoverage.some(value => value !== 'complete')) {
+      findings.push(finding('error', 'portable.handoff-package-v1.manufacture.workspace-direct-complete-required', 'Direct Package V1 Workspace snapshot binding requires complete source carriage. Recover the complete source or use a separately supported qualified Workspace Representation binding; this manufacture path must not promote bounded or partial input to complete.', { workspaceId, declaredCoverage }));
+      continue;
+    }
     const targetPath = workspaceTargets.get(workspaceId) || '';
     const entries = Array.isArray(raw.entries) ? raw.entries : Array.isArray(raw.includedEntries) ? raw.includedEntries : [];
     const targetEntries = entries.filter((entry) => normalizePath(entry.path) === normalizePath(targetPath));

@@ -56,9 +56,10 @@ export async function assertAuthorSnapshot(root, expected) {
  * common-author --workspace-root <root>. This is not a filesystem-wide atomic
  * transaction against noncooperating editors or a power-loss guarantee.
  */
-export async function commitQualifiedAuthor({ workspaceRoot, artifact, state, markdown, stateMarkdown, validateInputs = async () => {}, onPhase } = {}) {
-  const snapshots = [artifact, state];
-  const changes = snapshots.map((snapshot, index) => ({ snapshot, bytes: Buffer.from(index ? stateMarkdown : markdown, 'utf8') }))
+export async function commitQualifiedAuthor({ workspaceRoot, artifact, state, markdown, stateMarkdown, dependentChanges = [], validateInputs = async () => {}, onPhase } = {}) {
+  const snapshots = [artifact, ...dependentChanges.map(d=>d.snapshot), state];
+  if (new Set(snapshots.map(s=>s.relative)).size !== snapshots.length || dependentChanges.some(d=>d.snapshot.bytes===null || !d.snapshot.relative.startsWith('.topics/') || !d.snapshot.relative.endsWith('.trace.md') || typeof d.markdown !== 'string')) throw Error('portable.cli.author.commit.invalid-dependent-change');
+  const changes = [{ snapshot:artifact, bytes:Buffer.from(markdown,'utf8') }, ...dependentChanges.map(d=>({snapshot:d.snapshot, bytes:Buffer.from(d.markdown,'utf8')})), { snapshot:state, bytes:Buffer.from(stateMarkdown,'utf8') }]
     .filter(({snapshot, bytes}) => !equalBytes(snapshot.bytes, bytes));
   const plan = {
     inputs: changes.filter(x => x.snapshot.bytes !== null).map(({snapshot}) => ({ workspaceId: PARTICIPANT, path: snapshot.relative, fingerprint: stableFingerprintBytes(snapshot.bytes), sha256: sha256Hex(snapshot.bytes) })),
@@ -115,7 +116,7 @@ export async function commitQualifiedAuthor({ workspaceRoot, artifact, state, ma
       await link(transactionStagePath(journal, snapshot.relative), live);
       mutated = true;
       await syncDirectory(path.dirname(live));
-      if (onPhase) await onPhase(snapshot === artifact ? 'artifact-published' : 'state-published');
+      if (onPhase) await onPhase(snapshot === artifact ? 'artifact-published' : snapshot === state ? 'state-published' : 'dependent-published');
     }
     await phase('outputs-written');
     for (const {snapshot, bytes} of changes) {

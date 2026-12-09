@@ -91,9 +91,20 @@ async function readSingleFile(absolute, files, findings, options = {}) {
   }
 }
 
-async function readZipFile(absolute, files, findings, options = {}) {
+// A caller that has already captured an exact carrier must qualify that same
+// byte representation, rather than reopening a mutable path for a second read.
+export async function loadNodePortableZipInputBytes(absolute, bytes, options = {}) {
+  const files = [], findings = [];
+  const maxFiles = positiveInteger(options.maxFiles, DEFAULT_MAX_FILES);
+  const maxTextBytes = positiveInteger(options.maxTextBytes, DEFAULT_MAX_TEXT_BYTES);
+  await readZipFile(path.resolve(absolute), files, findings, { ...options, maxFiles, maxTextBytes }, bytes);
+  if (files.length >= maxFiles) findings.push(portableFinding('warning', 'portable.node.file-limit', 'Portable input stopped at the configured file limit.', { maxFiles }));
+  return Object.freeze({ files: Object.freeze(files.slice(0, maxFiles)), findings: Object.freeze(findings), sourceMode: 'portable-node-zip' });
+}
+
+async function readZipFile(absolute, files, findings, options = {}, capturedBytes = null) {
   try {
-    const buffer = await readFile(absolute);
+    const buffer = capturedBytes ?? await readFile(absolute);
     const result = await zipBufferToImportEntries(buffer, { source: 'portable-node-zip', excludeRepositoryInternals: true });
     for (const entry of result.entries || []) {
       if (files.length >= positiveInteger(options.maxFiles, DEFAULT_MAX_FILES)) break;

@@ -18,6 +18,14 @@ CLI and other consumers are hosts rather than independent semantic engines.
 The browser entrypoint does not import Node built-ins. Package consumers must not import
 undocumented internal paths.
 
+## Ordinary authoring and reviewed local revision
+
+Use `catalog --brief --json --query <term>` for discovery and `schema-guide --schema <schema-id> --task create --brief` for a selected contract. The brief guide retains all operative fields, including inherited requirements and findings; use `--full` to recover the repeated full factory descriptor. `--compact` alone is formatting, not a reduced projection. Schema selection and semantic ownership remain caller decisions.
+
+For an existing unit, use its exact `author <workspace> --schema <schema-id> --path <existing-path> --body <body.md> --overwrite --preflight` rather than allocating another artifact merely to avoid maintenance. The receipt exposes bounded local Parent impact. If `revisionImpact.closureReview` is available, review the actual changed meaning and every listed descendant. Supply `--full` if the list is truncated. `--revision-review <review.json>` can bind exact individual rows, or an exact `planSha256` and groups of explicit `paths` sharing a genuinely reviewed `semanticDisposition`, `semanticAuthority`, and `reason`. Every listed descendant must be accounted for once; no wildcard or implicit approval. Re-run the same author invocation without `--preflight` only after the actual local review and authority are established. The existing journaled author transaction publishes the focus, qualified footer-only descendant replacements and continuation state together; stale scope, drift, existing unhealthy branches and unqualified replacement sets are rejected. Tooling does not prove that the caller's semantic decision is true or authorized. Re-inspect actual lineage before delivery; external and ordinary-reference semantic dependencies remain outside this bounded Parent projection. An ordinary overwrite without explicit review still never rewrites descendants. Existing creation time is preserved by default; no existing path is renamed to improve its slug.
+
+Where an independently useful asset and its semantic artifact belong together, a convenient optional convention is to choose a collision-free dimension, place the intended assets first (for example `001-3-measurement.json` and `001-3-image-1.png`), then qualify and author `001-3-observation.trace.md` with relative references. The artifact supplies the meaning and scope of the assets. The filename prefix does not establish Parent or authority. Keep acquisition copies and unnecessary redundant material outside the intended deliverable. This is not a universal placement or schema rule.
+
 ## Companion resources
 
 Companion lookup is provider-oriented. Artifact-local Workspace material, deployment

@@ -92,6 +92,18 @@ integrationTest('an unfamiliar user schema becomes discoverable from qualified c
   assert.equal(catalog.schemas.total,112);
   assert.deepEqual(catalog.schemas.entries.map(x=>x.schemaId),['example.playtest.v1']);
   assert.equal(catalog.schemas.entries[0].sourcePath.includes('example.playtest.v1.schema.md'),true);
+  const rt={runtimeInitialization:runtime,contentSources:runtime.contentSources};
+  const select=flags=>runCatalogCli({flags:{view:'schemas',json:true,...flags}},rt);
+  const ids=['tiinex.topic.v1','example.playtest.v1','tiinex.evidence.v1','tiinex.decision.v1'];
+  const exact=await select({'schema-ids':ids.join(',')});
+  assert.equal(exact.status,'ready');assert.deepEqual(exact.schemas.entries.map(x=>x.schemaId),ids);assert.equal(exact.schemas.total,112);assert.equal(exact.entries,undefined);assert.equal(exact.processes,undefined);assert.equal(exact.schemas.omitted,0);
+  const queried=await select({query:'playtest'});assert.deepEqual(queried.schemas.entries,catalog.schemas.entries);
+  const broad=await select({query:'tiinex'});assert.equal(broad.schemas.shown,20);assert.equal(broad.schemas.omitted,broad.schemas.matching-20);assert.ok(broad.navigation.narrowQuery);
+  const missing=await select({'schema-ids':'tiinex.topic.v1,missing.schema.v1'});assert.equal(missing.status,'blocked');assert.deepEqual(missing.schemas.missing,['missing.schema.v1']);assert.equal(missing.schemas.entries[0].schemaId,'tiinex.topic.v1');
+  for(const flags of [{},{query:'',},{'schema-ids':'tiinex.topic.v1,tiinex.topic.v1'},{'schema-ids':'tiinex.topic.v1',query:'topic'},{query:'topic',overwrite:true},{'schema-ids':true},{query:true}]) assert.equal((await select(flags)).status,'blocked');
+  const unavailable=await runCatalogCli({flags:{view:'schemas',query:'topic'}},{contentSources:runtime.contentSources});assert.equal(unavailable.reason,'schema-selection-runtime-unavailable');
+  assert.equal((await runCatalogCli({flags:{'schema-ids':'tiinex.topic.v1'}},rt)).reason,'schema-selection-arguments-invalid');
+
 });
 
 integrationTest('entry-only explicit material supplements rather than masks installed schema content', async t => {

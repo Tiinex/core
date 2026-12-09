@@ -286,6 +286,7 @@ export async function prepareNodeHandoffManufacturingInput(input = {}, options =
     schemaReferencePreflight,
     returnCarrierReservationPreflight,
     manufacturingEvidence: Object.freeze({
+      predecessorWorkspaceSnapshots: Object.freeze([...(input.predecessorWorkspaceSnapshots || [])]),
       enumeration: enumeration.evidence,
       workspaceEnumerations: Object.freeze(workspaceEnumerations),
       toolingBootstrap: toolingBootstrap.summary,
