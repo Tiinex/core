@@ -9,6 +9,8 @@ test('025 a technically valid checkpoint still asks for an isolated recipient so
  assert.equal(output.receiverMaterialReview.status,'needs-source-dependency-assessment');
  assert.deepEqual(output.receiverMaterialReview.carriedWorkspaceIds,['review']);
  assert.match(output.receiverMaterialReview.check,/only this ZIP/);
+ assert.match(output.receiverMaterialReview.check,/not an additional independent recipient test or operator decision/);
+ assert.match(output.receiverMaterialReview.check,/does not end feasible delegated work/);
  assert.match(output.receiverMaterialReview.boundary,/not completeness against undeclared external dependencies/);
  const compact=projectCommonCliDefaultOutput(output,{command:'manufacture-handoff-package',surfaceCommand:'handoff',flags:{}},{});
  assert.deepEqual(compact.receiverMaterialReview, output.receiverMaterialReview);

@@ -669,7 +669,7 @@ function assignSemanticDirectoryPaths(entries, directory, options = {}) {
   return out;
 }
 
-function rewriteParentBinding(markdown, childPath, parentMaterial) {
+export function rewriteParentBinding(markdown, childPath, parentMaterial, { preservePrimaryMethodReference = false } = {}) {
   const parsed = parseArtifactMarkdown(markdown);
   const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n');
   const rule = lines.findIndex((line) => /^---\s*$/.test(line));
@@ -689,14 +689,14 @@ function rewriteParentBinding(markdown, childPath, parentMaterial) {
     lines.splice(insertAt, 0, ...block);
   }
   let next = lines.join('\n');
-  next = rewritePrimaryParentIntegrity(next, childPath, parentMaterial);
+  next = rewritePrimaryParentIntegrity(next, childPath, parentMaterial, preservePrimaryMethodReference);
   if (!next) return { ok: false, reason: 'parent-integrity-rewrite-failed' };
   const sealed = sealC14nV2Self(next);
   if (sealed.state !== 'sealed') return { ok: false, reason: `self-reseal-${sealed.reason || sealed.state}` };
   return { ok: true, markdown: sealed.markdown + (String(markdown).endsWith('\n') ? '\n' : '') };
 }
 
-function rewritePrimaryParentIntegrity(markdown, childPath, parentMaterial) {
+function rewritePrimaryParentIntegrity(markdown, childPath, parentMaterial, preservePrimaryMethodReference = false) {
   const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n');
   const heading = lines.findIndex((line) => line === '# Continuity Integrity'); if (heading < 0) return '';
   const entries = []; let current = null;
@@ -708,13 +708,14 @@ function rewritePrimaryParentIntegrity(markdown, childPath, parentMaterial) {
   } flush(lines.length);
   const self = entries.find((entry) => entry.method === C14N_V2_METHOD_ID && entry.towards === 'self'); if (!self) return '';
   const parentEntries = entries.filter((entry) => entry.method === C14N_V2_METHOD_ID && entry.towards && entry.towards !== 'self').sort((a,b)=>b.start-a.start);
+  const methodLine = preservePrimaryMethodReference ? lines[parentEntries[0]?.start ?? self.start] : `- ${C14N_V2_METHOD_ID}`;
   for (const entry of parentEntries) lines.splice(entry.start, entry.end - entry.start);
   if (parentMaterial) {
     const state = canonicalC14nV2SelfState(parentMaterial.markdown); if (state.state !== 'verified') return '';
     const relative = path.posix.relative(path.posix.dirname(childPath), parentMaterial.path) || path.posix.basename(parentMaterial.path);
     const selfStart = lines.findIndex((line, index) => index > heading && /^-\s+/.test(line) && stripLink(line.replace(/^-\s+/, '').trim()) === C14N_V2_METHOD_ID && lines.slice(index + 1, Math.min(lines.length, index + 5)).some((candidate) => /^\s+-\s+Towards:\s*self\s*$/.test(candidate)));
     if (selfStart < 0) return '';
-    lines.splice(selfStart, 0, `- ${C14N_V2_METHOD_ID}`, `  - Towards: [${path.posix.basename(parentMaterial.path)}](${relative})`, `  - Value: ${state.declaredValue}`, '');
+    lines.splice(selfStart, 0, methodLine, `  - Towards: [${path.posix.basename(parentMaterial.path)}](${relative})`, `  - Value: ${state.declaredValue}`, '');
   }
   return lines.join('\n');
 }

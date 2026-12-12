@@ -7,27 +7,26 @@ import { lstat, realpath } from 'node:fs/promises';
  * redefine schema validation. It prevents a known missing local file from
  * passing the same preflight used for durable local creation.
  */
-export async function qualifyLocalCreationReferences({ contract = {}, markdown = '', workspaceRoot = '', artifactRelativePath = '' } = {}) {
+export function projectLocalCreationReferences({contract={},markdown=''}={}) {
   const fields = [...(contract?.creation?.authoringAffordances || [])]
     .filter((item) => item?.localResolutionPolicy === 'must-exist-if-local')
     .map((item) => String(item.input || '').trim())
     .filter(Boolean);
-  if (!fields.length) return Object.freeze({ state: 'qualified', findings: Object.freeze([]) });
-  const findings = [];
-  const root = path.resolve(workspaceRoot);
-  const candidate = path.resolve(root, artifactRelativePath);
-  const base = path.dirname(candidate);
-  if (!inside(root, candidate)) {
-    return Object.freeze({ state: 'blocked', findings: Object.freeze([{ code: 'creation.local-reference.artifact-outside-workspace', field: '', reference: artifactRelativePath }]) });
+  const references=[];
+  for(const field of fields)for(const line of String(markdown).split(/\r?\n/)){
+    const match=line.match(/^\s*-\s+([^:]+):\s*(.*)$/u);
+    if(match&&match[1].trim()===field)for(const reference of localTargets(match[2].trim()))references.push({field,reference});
   }
-  for (const field of fields) {
-    const rows = String(markdown).split(/\r?\n/).filter((line) => {
-      const match = line.match(/^\s*-\s+([^:]+):\s*(.*)$/u);
-      return match && match[1].trim() === field;
-    });
-    for (const row of rows) {
-      const value = row.replace(/^\s*-\s+[^:]+:\s*/u, '').trim();
-      for (const reference of localTargets(value)) {
+  return references;
+}
+
+export async function qualifyLocalCreationReferences({ contract = {}, markdown = '', workspaceRoot = '', artifactRelativePath = '' } = {}) {
+  const references=projectLocalCreationReferences({contract,markdown});
+  if(!references.length)return Object.freeze({state:'qualified',findings:Object.freeze([])});
+  const findings=[];
+  const root=path.resolve(workspaceRoot), candidate=path.resolve(root,artifactRelativePath),base=path.dirname(candidate);
+  if(!inside(root,candidate))return Object.freeze({state:'blocked',findings:Object.freeze([{code:'creation.local-reference.artifact-outside-workspace',field:'',reference:artifactRelativePath}])});
+  for(const {field,reference} of references){
         let relative;
         try { relative = decodeURIComponent(reference.split(/[?#]/u, 1)[0]); }
         catch { findings.push({ code: 'creation.local-reference.encoding-invalid', field, reference }); continue; }
@@ -48,8 +47,6 @@ export async function qualifyLocalCreationReferences({ contract = {}, markdown =
         } catch {
           findings.push({ code: 'creation.local-reference.missing', field, reference });
         }
-      }
-    }
   }
   return Object.freeze({ state: findings.length ? 'blocked' : 'qualified', findings: Object.freeze(findings.map((item) => Object.freeze(item))) });
 }

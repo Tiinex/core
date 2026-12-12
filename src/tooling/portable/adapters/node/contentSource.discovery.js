@@ -118,11 +118,81 @@ export async function resolveSelectedTiinexContentSources(input = {}) {
   for (const source of explicit.filter((item) => item?.status === 'ready')) {
     const id = String(source.source?.id || '').trim();
     if (!id) throw new Error('portable.content-source.selection.id-required');
-    const previous = byId.get(id);
-    if (previous && previous.representationSha256 !== source.representationSha256) throw new Error(`portable.content-source.selection.identity-conflict:${id}`);
-    if (!previous) byId.set(id, source);
+    if (!byId.has(id)) byId.set(id, []);
+    byId.get(id).push(source);
   }
-  return freeze({ schema: 'tiinex.portable.selected-content-sources.v1', status: 'ready', sources: [...byId.values()].sort((a,b) => a.source.id.localeCompare(b.source.id)), findings });
+  const selected = [];
+  for (const [id, candidates] of byId) {
+    const revisions = new Set(candidates.map(source => source.representationSha256));
+    if (revisions.size === 1) { selected.push(candidates[0]); continue; }
+    // Manufacture may already have resolved Local vs Incoming Workspace
+    // precedence. Bind a competing source to that exact effective snapshot,
+    // never to enumeration order, origin labels, timestamps or version strings.
+    // With no unique exact selected snapshot the ordinary conflict remains.
+    const match = selectWorkspaceBoundContentSource(id, candidates, input.selectedWorkspaceMaterializations || []);
+    if (!match) throw new Error(`portable.content-source.selection.identity-conflict:${id}`);
+    selected.push(match.source);
+    findings.push(freeze({ severity: 'info', code: 'portable.content-source.selection.selected-workspace-exact-match', sourceId: id,
+      workspaceId: match.workspaceId, selectedRepresentationSha256: match.source.representationSha256,
+      excludedRepresentationSha256: [...revisions].filter(hash => hash !== match.source.representationSha256).sort(),
+      boundary: 'Effective selected Workspace composition only; no global semantic supersession or mutation of other source revisions.' }));
+  }
+  return freeze({ schema: 'tiinex.portable.selected-content-sources.v1', status: 'ready', sources: selected.sort((a,b) => a.source.id.localeCompare(b.source.id)), findings });
+}
+
+// Resolve only an existing conflict. Carriage alone does not activate a new
+// content source. Complete selected Workspace bytes, including the package
+// declaration and the complete registered-file representation, are required.
+function selectWorkspaceBoundContentSource(id, candidates, materializations) {
+  const matches = [];
+  for (const workspace of materializations) {
+    const entries = Array.isArray(workspace?.entries) ? workspace.entries : [];
+    const packageEntry = entries.find(entry => entry.path === 'package.json');
+    let declaration;
+    try { declaration = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(packageEntry?.data)); }
+    catch { continue; }
+    if (declaration?.name === id && packageDeclaresTiinexContentSource(declaration)) matches.push({ workspace, entries, declaration });
+  }
+  if (matches.length !== 1 || matches[0].workspace.state !== 'complete') return null;
+  const selectedWorkspace = matches[0].workspace;
+  if (selectedWorkspace.completenessEvidence?.state !== 'qualified' ||
+      (selectedWorkspace.source?.kind === 'qualified-package-parent-workspace' && selectedWorkspace.source.parentWorkspaceCoverage !== 'complete')) return null;
+  const packageEntry = matches[0].entries.find(entry => entry.path === 'package.json');
+  if (!(packageEntry.data instanceof Uint8Array) || packageEntry.data.byteLength !== packageEntry.bytes || sha256Hex(packageEntry.data) !== packageEntry.sha256) return null;
+  const { workspace, entries, declaration } = matches[0];
+  const representation = [];
+  for (const entry of entries) {
+    const surface = composableSurfaceForMember(entry.path);
+    if (!surface) continue;
+    if (!(entry.data instanceof Uint8Array) || entry.data.byteLength !== entry.bytes || sha256Hex(entry.data) !== entry.sha256) return null;
+    representation.push({ ...surface, sourcePath: entry.path, bytes: entry.bytes, sha256: entry.sha256 });
+  }
+  representation.sort(compareEntry);
+  if (!representation.length) return null;
+  const digest = sha256Text(stableJson(representation));
+  const candidate = candidates.find(source => source.representationSha256 === digest &&
+    stableJson(source.entries.map(({ surface, surfaceRoot, sourcePath, bytes, sha256 }) => ({ surface, surfaceRoot, sourcePath, bytes, sha256 })).sort(compareEntry)) === stableJson(representation) &&
+    source.entries.every(entry => entry.data instanceof Uint8Array && entry.data.byteLength === entry.bytes && sha256Hex(entry.data) === entry.sha256));
+  if (!candidate) return null;
+  return { workspaceId: workspace.id, source: freeze({ ...candidate,
+    source: sourceProjection({ sourceId: id, packageRecord: declaration, kind: 'selected-workspace-content-source', workspaceIds: [workspace.id] }) }) };
+}
+
+// Same registered-directory discovery boundary as the filesystem walk:
+// unregistered hidden directories stop discovery of nested surfaces, but
+// files inside an already registered surface still belong to that surface.
+function composableSurfaceForMember(memberPath) {
+  const parts = String(memberPath || '').split('/');
+  if (parts[0] !== '.topics' || parts.length < 3 || parts.some(part => !part || part === '.' || part === '..')) return null;
+  let registered = null, discover = true;
+  for (let i = 1; i < parts.length - 1; i++) {
+    const name = parts[i];
+    if (HARD_BOUNDARY_DIRS.has(name)) return null;
+    if (!discover) continue;
+    if (REGISTERED_SURFACE_SET.has(name)) registered = { surface: name, surfaceRoot: parts.slice(0, i + 1).join('/') };
+    else if (name.startsWith('.')) discover = false;
+  }
+  return registered && COMPOSABLE_SURFACE_SET.has(registered.surface) ? registered : null;
 }
 
 export async function discoverInstalledTiinexContentSources(input = {}) {

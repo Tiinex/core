@@ -2,6 +2,7 @@ import { runAudit } from '../../../audit/audit.run.js';
 import { resolveLineage } from '../../../lineage/lineage.resolve.js';
 import { LineageResolutionStatus } from '../../../lineage/lineage.model.js';
 import { traverseLoadedLineage } from '../../../lineage/lineage.traverse.js';
+import { parseArtifactMarkdown, hasTiinexEnvelopeFirstLine } from '../../../artifacts/artifact.parse.js';
 import { normalizePortableInput } from '../input/portable.input.js';
 import { portableFinding } from '../findings.js';
 import { portableRuntimeValidationContractForSchema } from '../schema/qualifiedLocalRoot.runtime.js';
@@ -119,11 +120,13 @@ function queryScore(record, node, query, fields) {
   const tokens = tokenize(query);
   if (!tokens.length) return 1;
   const values = searchValues(record, node, fields);
+  const rangeOnly = tokens.length === 1 && isNumericInterval(tokens[0]);
   let score = 0;
   for (const token of tokens) {
     let best = 0;
     for (const entry of values) {
-      if (!entry.value.includes(token)) continue;
+      if (rangeOnly && fields.includes('body') && !['body','title','summary'].includes(entry.field)) continue;
+      if (!containsToken(entry.value, token)) continue;
       const exact = entry.value === token ? 3 : entry.value.startsWith(token) ? 2 : 1;
       best = Math.max(best, exact * entry.weight);
     }
@@ -145,7 +148,7 @@ function searchValues(record, node, fields) {
   add('summary', record.summary, 6);
   add('path', record.path || node.path, 5);
   add('schema', record.schemaId || node.schemaId, 5);
-  add('body', record.markdown, 2);
+  add('body', searchableBody(record), 2);
   add('origin', record.origin || node.origin, 3);
   add('trace', record.trace || node.trace, 3);
   add('source', [record.sourceMode, record.source?.label, record.source?.path, record.source?.boundary].filter(Boolean).join(' '), 3);
@@ -167,7 +170,7 @@ function buildMatch(record, node, audit, relation, score, query, filters) {
     qualification: audit ? auditQualification(audit) : 'not-evaluated',
     findingSummary: audit ? summarizeFindings(audit.findings || []) : null,
     score,
-    snippet: buildSnippet(record, query, filters.snippetChars)
+    ...buildSnippet(record, node, query, filters)
   });
 }
 
@@ -178,15 +181,80 @@ function auditQualification(audit = null) {
   return 'exact';
 }
 
-function buildSnippet(record, query, maxChars) {
-  const source = String(record.summary || record.markdown || '').replace(/\s+/g, ' ').trim();
-  if (!source) return '';
-  const token = tokenize(query)[0] || '';
-  const lower = source.toLowerCase();
-  const index = token ? lower.indexOf(token) : 0;
+// Keep integrity/envelope text out of semantic body search. Explicit metadata
+// fields remain independently searchable. Non-envelope records keep their text.
+function searchableBody(record) {
+  const markdown = String(record.markdown || '');
+  return hasTiinexEnvelopeFirstLine(markdown) ? parseArtifactMarkdown(markdown).body.text : markdown;
+}
+
+// A numeric interval is a single lexical value, not two ubiquitous digits.
+// Preserve numeric boundaries so 3–4 does not accidentally match 403–409.
+function isNumericInterval(token) { return /^\d+-\d+$/.test(token); }
+function containsToken(value, token) {
+  if (!isNumericInterval(token)) return value.includes(token);
+  return new RegExp(`(?<![0-9])${token}(?![0-9])`).test(value);
+}
+
+function buildSnippet(record, node, query, filters) {
+  const tokens = tokenize(query);
+  const maxChars = filters.snippetChars;
+  if (!tokens.length) {
+    const field = record.summary ? 'summary' : 'body';
+    const text = String(record.summary || searchableBody(record)).replace(/\s+/g, ' ').trim();
+    return {snippet: `${text.slice(0, maxChars).trim()}${text.length > maxChars ? '…' : ''}`, snippetField: text ? field : ''};
+  }
+  const candidates = [];
+  const add = (field, raw) => {
+    if (!filters.searchFields.includes(field)) return;
+    if (tokens.length === 1 && isNumericInterval(tokens[0]) && filters.searchFields.includes('body') && !['body','title','summary'].includes(field)) return;
+    for (const line of String(raw || '').split(/\r?\n/)) {
+      const text = line.trim();
+      const normalized = normalizeText(text);
+      if (!text || !normalized) continue;
+      const hits = tokens.filter(token => containsToken(normalized, token));
+      if (hits.length) candidates.push({field, text, hits});
+    }
+  };
+  add('body', searchableBody(record));
+  add('title', record.title || node.title);
+  add('summary', record.summary);
+  add('path', record.path || node.path);
+  add('schema', record.schemaId || node.schemaId);
+  add('origin', record.origin || node.origin);
+  add('trace', record.trace || node.trace);
+  add('source', [record.sourceMode, record.source?.label, record.source?.path, record.source?.boundary].filter(Boolean).join(' '));
+  candidates.sort((a,b) => b.hits.length-a.hits.length);
+  const best = candidates[0];
+  if (!best) return {snippet:'', snippetField:''};
+  // Locate the actual match in the original line, including Unicode ranges.
+  // Prefix normalization handles accents, punctuation and whitespace without
+  // introducing synthetic content. Excerpt is navigation, never an audit.
+  const target = best.hits[0];
+  const matchAt = normalizeText(best.text).indexOf(target);
+  let index = 0;
+  if (matchAt >= 0) {
+    // Map normalized character position to original offset in linear time.
+    let normalizedLength = 0, pendingSpace = false;
+    for (const character of best.text) {
+      const unit = normalizeText(character);
+      if (unit) {
+        if (pendingSpace && normalizedLength) normalizedLength++;
+        if (normalizedLength >= matchAt) break;
+        normalizedLength += unit.length;
+        pendingSpace = false;
+      } else if (!/[\u0300-\u036f]/.test(character)) pendingSpace = true;
+      index += character.length;
+    }
+  }
+  // For a range, prefer a raw boundary-aware match over the generic mapping.
+  if (isNumericInterval(target)) {
+    const [left,right] = target.split('-');
+    const exact = new RegExp(`(?<![0-9])${left}\\s*[-–—−]\\s*${right}(?![0-9])`).exec(best.text);
+    if (exact) index = exact.index;
+  }
   const start = Math.max(0, index - Math.floor(maxChars / 3));
-  const snippet = source.slice(start, start + maxChars).trim();
-  return `${start > 0 ? '…' : ''}${snippet}${start + maxChars < source.length ? '…' : ''}`;
+  return {snippet:`${start ? '…' : ''}${best.text.slice(start,start+maxChars)}${start+maxChars<best.text.length?'…':''}`, snippetField:best.field};
 }
 
 function buildFacets(matches = []) {
@@ -286,7 +354,7 @@ function tokenize(value = '') {
 }
 
 function normalizeText(value = '') {
-  return String(value || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9._:/-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return String(value || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/(\d)\s*[-–—−]\s*(?=\d)/g, '$1-').replace(/[^a-z0-9._:/-]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function normalizeList(value) {

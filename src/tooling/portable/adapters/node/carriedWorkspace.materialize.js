@@ -37,7 +37,11 @@ export async function materializeCarriedWorkspace(input = {}) {
     const material = await loadNodePortableInput([sourcePath], { maxFiles: 10000, maxTextBytes: 16 * 1024 * 1024 });
     inspection = inspectHandoffPackageV1(material);
     if (inspection.status !== 'valid' || (material.findings || []).some(f => f.severity === 'error')) return reject('carrier-unqualified');
-    if (inspection.carrierProjection?.mode !== 'workspace' || inspection.routes.length !== 0) return reject('pointerless-workspace-carrier-required', 'Formal Handoffs use their qualified route; no routed grounding is bypassed.');
+    if (inspection.carrierProjection?.mode !== 'workspace' || inspection.routes.length !== 0) {
+      const route = input.qualifiedRoute;
+      if (!route || inspection.carrierProjection?.mode !== 'handoff') return reject('pointerless-workspace-carrier-required', 'Formal Handoffs use their qualified route; no routed grounding is bypassed.');
+      if (!/^[a-f0-9]{64}$/.test(route.carrierSha256 || '') || carrierSha256 !== route.carrierSha256 || !inspection.routes.some(r => r.state === 'qualified' && r.pointerPath === route.pointerPath && r.sha256 === route.sha256 && r.workspaceId === route.workspaceId)) return reject('qualified-route-source-mismatch');
+    }
     if (await fileDigest(sourcePath) !== carrierSha256) return reject('carrier-bytes-changed');
   } catch (e) { return reject('carrier-read-failed', String(e.code || e.message)); }
   const binding = inspection.workspaces.filter(w => w.workspaceId === workspaceId);
@@ -86,10 +90,10 @@ export async function materializeCarriedWorkspace(input = {}) {
     }
     return { ...reject(!created && e.code === 'EEXIST' ? 'destination-exists' : 'workspace-local-copy-failed', String(e.code || e.message)), ...(cleanup ? { cleanup: 'failed', outputDir, cleanupDetail: cleanup } : {}) };
   }
-  return { schema, status: 'ready', source: { carrier: sourcePath, carrierSha256, workspaceId, archiveSha256: workspace.archiveSha256, archivePath: workspace.archivePath, workspaceTarget: target, coverage: 'complete-carried-snapshot' }, output: { path: outputDir, workspaceId, workspaceTarget: target, fileCount: entries.length, totalBytes: entries.reduce((n,e) => n + e.bytes,0), entriesSha256, state: 'written-exact-local-copy' }, sourceMutation: false, remoteWrite: false, boundary: 'Exact complete local copy of the explicitly selected pointerless carried Workspace, not a merge, Role/Task assignment, semantic acceptance, routed continuation, canonical change, or carrier-parent selection. Work locally only within actual user intent and qualified ownership. No input is executed. Do not treat an interrupted or failed copy as ready. The host must provide a trusted local filesystem; this is not a hostile-race or crash-atomic directory publication mechanism.' };
+  return { schema, status: 'ready', source: { carrier: sourcePath, carrierSha256, workspaceId, archiveSha256: workspace.archiveSha256, archivePath: workspace.archivePath, workspaceTarget: target, coverage: 'complete-carried-snapshot' }, output: { path: outputDir, workspaceId, workspaceTarget: target, fileCount: entries.length, totalBytes: entries.reduce((n,e) => n + e.bytes,0), entriesSha256, state: 'written-exact-local-copy' }, sourceMutation: false, remoteWrite: false, boundary: 'Exact complete local copy of the explicitly selected carried Workspace, after route qualification for routed sources; not a merge, Role/Task assignment, semantic acceptance, routed continuation, canonical change, or carrier-parent selection. Work locally only within actual user intent and qualified ownership. No input is executed. Do not treat an interrupted or failed copy as ready. The host must provide a trusted local filesystem; this is not a hostile-race or crash-atomic directory publication mechanism.' };
 }
 
-function safeMemberPath(relative, paths) {
+export function safeMemberPath(relative, paths) {
   if (typeof relative !== 'string' || !relative || relative.includes('\\')) return false;
   const parts = relative.split('/');
   for (let i=0;i<parts.length;i++) {

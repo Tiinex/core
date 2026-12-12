@@ -1030,6 +1030,17 @@ test('physical Package V1 ZIP alone can be loaded, oriented, grounded and contin
   const readiness=projectPortableGroundingReadiness({bundle,route,interactionMode:'execution',includeCurrentWork:true}); assert.equal(readiness.readiness.state,'grounded-to-act'); assert.equal(readiness.continuity.state,'qualified');
   const continued=await materializeGroundWorkspaceCliOutput(readiness,{bundle,packageSourcePath:zipPath,route},{continue:output}); assert.equal(continued.continuationMaterialization.state,'materialized'); assert.equal(continued.continuationMaterialization.workspaceId,'work');
   const continuation=JSON.parse(await readFile(path.join(output,'.tiinex','continuation.json'),'utf8')); assert.equal(continuation.selectedHandoffPath,'.topics/handoffs/001-handoff.trace.md'); assert.equal(continuation.workspaceId,'work'); assert.match(continuation.packageParentSha256,/^[0-9a-f]{64}$/); assert.equal(continuation.guidanceOperationSelection.priorHostToolChoiceCarriesAcrossHumanTurn,false); assert.equal(continuation.returnDiscipline.manualPackageConstruction,'forbidden'); assert.equal(continuation.returnDiscipline.deliveryRequiresCanonicalManufactureAndQualification,true); assert.equal(continuation.returnDiscipline.humanDeliveryRequiresHostNativeSurface,true); assert.equal(continuation.returnDiscipline.runtimeLocalPathIsHumanDeliveryEvidence,false); assert.equal(continuation.returnDiscipline.deliveryClaimRequiresHumanVisibleArtifact,true);
+  const exactSource={bundle,packageSourcePath:zipPath,route,packageSourceSha256:sha256Hex(await readFile(zipPath))};
+  await assert.rejects(()=>materializeGroundWorkspaceCliOutput(readiness,exactSource,{continue:path.join(temp,'wrong-owner'),workspace:'other'}),/continue-workspace-must-own-selected-route/);
+  await assert.rejects(()=>materializeGroundWorkspaceCliOutput(readiness,{...exactSource,packageSourceSha256:'0'.repeat(64)},{workspace:'work','materialize-workspace':path.join(temp,'wrong-source')}),/carrier-bytes-changed/);
+  const copyDir=path.join(temp,'workspace-copy');
+  const copied=await materializeGroundWorkspaceCliOutput(readiness,exactSource,{workspace:'work','materialize-workspace':copyDir});
+  assert.equal(copied.continuationMaterialization.workspaceState,'writable-exact-local-copy');
+  assert.equal(copied.continuationMaterialization.continuationStatePath,'');
+  assert.equal(copied.authority.route.id,readiness.authority.route.id);
+  assert.deepEqual(await readFile(path.join(copyDir,'.topics/handoffs/001-handoff.trace.md')),await readFile(path.join(output,'.topics/handoffs/001-handoff.trace.md')));
+  await assert.rejects(()=>readFile(path.join(copyDir,'.tiinex/continuation.json')),{code:'ENOENT'});
+  await assert.rejects(()=>materializeGroundWorkspaceCliOutput(readiness,exactSource,{workspace:'work','materialize-workspace':copyDir}),/destination-exists/);
   await rm(temp,{recursive:true,force:true});
 });
 
@@ -1224,4 +1235,102 @@ test('direct Package V1 manufacture blocks an explicitly bounded Workspace snaps
     assert.ok(result.findings.some(f=>f.code==='portable.handoff-package-v1.manufacture.workspace-direct-complete-required'));
     assert.equal(result.inspection?.workspaces?.some(w=>w.workspaceId==='work'),false);
   } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+test('complete recovery carriage exposes local missing Parent independently from transport validity and exact ordinary members', async () => {
+  const wsPath = '.topics/.workspaces/tiinex-work.workspace.md';
+  const pp = '.topics/work/001-parent.trace.md', cp = '.topics/work/001-1-child.trace.md';
+  const parent = taskMarkdownNamed('Parent');
+  const digest = validatedC14nV2PrimarySelfDigest(parent).value;
+  const child = seal(taskMarkdownNamed('Child').replace('- Current\n', `- Parent\n  - Parent Schema: [tiinex.task.v1](${TASK})\n  - Created At: 2026-09-24 01:01:00\n  - Trace: [Parent](001-parent.trace.md)\n  - Origin:\n    - [relative](001-parent.trace.md)\n- Current\n`).replace('# Continuity Integrity\n\n', `# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: [Parent](001-parent.trace.md)\n  - Value: ${digest}\n\n`).replace(/(  - Towards: self\n  - Value: )[^\n]*/, '$1'));
+  const markdown = (path, content) => finalizeFile({ path, mediaType:'text/markdown', content });
+  const make = includeParent => manufactureHandoffPackageV1Direct({ carrierMode:'workspace', carrierLineage:{dimension:'001',checkpointKind:'major',majorReason:'initial snapshot'}, workspaceMaterializations:[{id:'work',entries:[markdown(wsPath,workspaceMarkdown()), markdown(cp,child), ...(includeParent?[markdown(pp,parent)]:[]), markdown('test/fixture.trace.md','not a canonical trace'),markdown('result.md','# actual ordinary file')]}], workspaceTargets:[{workspaceId:'work',path:wsPath}], additionalTransportFiles:[finalizeFile({path:'runtime/tools/tiinex-portable.mjs',mediaType:'text/javascript',content:'export {};\n'})], requirements:{},handoffRoutes:[] });
+  const healthy = make(true), damaged = make(false);
+  assert.equal(healthy.status,'ready');assert.equal(damaged.status,'ready');
+  assert.equal(orientColdConsumerFromHandoffPackage({bundle:healthy.bundle}).workspaceContinuity.state,'local-trace-check-passed');
+  const o = orientColdConsumerFromHandoffPackage({bundle:damaged.bundle});
+  assert.equal(o.status,'ready');assert.equal(o.workspaceContinuity.state,'local-attention-required');
+  const w=o.workspaceContinuity.workspaces[0];assert.equal(w.outsideScopeTraceCount,1);assert.equal(w.localAttentionCount,1);assert.equal(w.localAttention[0].path,cp);assert.equal(w.localAttention[0].state,'parent-unresolved');
+  const summary=summarizeHandoffManufactureCliOutput(damaged);assert.equal(summary.receiverMaterialReview.workspaceContinuity.state,'local-attention-required');
+  const dir=await mkdtemp(path.join(tmpdir(),'tiinex-delivery-closure-'));
+  try {
+    const carrier=path.join(dir,'source.zip');await writeFile(carrier,handoffPackageV1ZipBytes(damaged.bundle));
+    const artifact=path.join(dir,'result.md');await writeFile(artifact,'# actual ordinary file');
+    const {runDeliverableContinuityReviewCli}=await import('../src/tooling/portable/adapters/cli/cli.deliverable-review.js');
+    const review=await runDeliverableContinuityReviewCli({flags:{artifact,workspace:dir,carrier,'workspace-id':'work'}});
+    assert.equal(review.carrier.receiverSourceCoverage,'exact-member-match');assert.equal(review.carrier.workspaceContinuity.state,'local-attention-required');
+    assert.equal(review.status,'decision-required');
+    assert.match(review.decision.advice,/carried local trace lineage has findings/);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+
+test('parentless Handoff can define bounded work itself and reuse exact Purpose Entry without inventing a Task',async()=>{
+  const root=await mkdtemp(path.join(tmpdir(),'tiinex-root-method-handoff-'));
+  try {
+    const roleRef='work::.topics/roles/anchor.trace.md';
+    const entryRef='work::.topics/method.trace.md';
+    const native=path.resolve(process.env.TIINEX_TEST_NATIVE_ROOT||path.join(process.cwd(),'..','native'));
+    const source=await readFile(path.join(native,'.topics/.entries/what/conversation-adoption/001-conversation-adoption-entry.trace.md'),'utf8');
+    const entry=seal(source.replace(/^- Parent\n[\s\S]*?(?=^- Current$)/m,'').replace(/^- \[sha256-base64url-c14n-v2\]\([^\n]+\)\n  - Towards: (?!self)[^\n]+\n  - Value: [^\n]+\n\n/m,''));
+    await put(root,'.topics/.workspaces/tiinex-work.workspace.md',workspaceMarkdown());
+    await put(root,'.topics/roles/anchor.trace.md',roleMarkdown());
+    await put(root,'.topics/method.trace.md',entry);
+    const task=taskMarkdown();
+    const handoff=seal(handoffMarkdown({task,roleRef,rawRequired:`- purpose-method\n  - Material: exact conversation adoption method\n  - Purpose: reusable method for bounded fixture work\n  - Availability: available\n  - Material Reference: [Purpose Entry](${entryRef})`}).replace(/^- Parent\n[\s\S]*?(?=^- Current$)/m,'').replace(/^  - Controlling Artifact: [^\n]+\n/m,'').replace(/^- \[sha256-base64url-c14n-v2\]\([^\n]+\)\n  - Towards: (?!self)[^\n]+\n  - Value: [^\n]+\n\n/m,'').replace('execute the bounded fixture task','Preserve the visible bounded fixture work and return its verified result'));
+    await put(root,'.topics/handoffs/001-handoff.trace.md',handoff);
+    const input=await prepareNodeHandoffManufacturingInput({workspaceRoot:root,workspaceId:'work',workspaceTargetPath:'.topics/.workspaces/tiinex-work.workspace.md',handoffPath:'.topics/handoffs/001-handoff.trace.md',runtimeRoot:path.resolve('.')});
+    const result=manufactureRecipientRelativeHandoffPackage(input,{verifyRoundtrip:true});assert.equal(result.status,'ready',JSON.stringify(result.findings));
+    const route=result.inspection.routes[0].pointerPath;
+    const reading=projectPortableGroundingReadiness({bundle:result.bundle,route,interactionMode:'execution',includeRequiredContext:'all',includeCurrentWork:true});
+    assert.equal(reading.readiness.state,'grounded-to-act',JSON.stringify(reading.readiness));
+    assert.equal(reading.currentWork.state,'selected-handoff-bounded-work');
+    assert.equal(reading.currentWork.frontier.length,0);
+    assert.equal(reading.coverage.requiredContext.items[0].sourceSchemaId,'tiinex.entry.session.v1');
+    assert.equal(reading.coverage.requiredContext.items[0].contentProjected,true);
+    assert.equal(reading.completionQualification.taskClosure,'not-applicable');
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+
+test('parentless Purpose Entry Handoff completes physical bounded Return and successor grounding without a Task',async()=>{
+  const base=await mkdtemp(path.join(tmpdir(),'tiinex-root-method-return-'));
+  try {
+    const root=path.join(base,'source'), recipient=path.join(base,'recipient'), successor=path.join(base,'successor');
+    const roleRef='work::.topics/roles/anchor.trace.md', sigmaRef='work::.topics/roles/sigma.trace.md', entryRef='work::.topics/method.trace.md';
+    const native=path.resolve(process.env.TIINEX_TEST_NATIVE_ROOT||path.join(process.cwd(),'..','native'));
+    const source=await readFile(path.join(native,'.topics/.entries/what/conversation-adoption/001-conversation-adoption-entry.trace.md'),'utf8');
+    const independent=text=>text.replace(/^- Parent\n[\s\S]*?(?=^- Current$)/m,'').replace(/^- \[sha256-base64url-c14n-v2\]\([^\n]+\)\n  - Towards: (?!self)[^\n]+\n  - Value: [^\n]+\n\n/m,'');
+    await put(root,'.topics/.workspaces/tiinex-work.workspace.md',workspaceMarkdown());
+    await put(root,'.topics/roles/anchor.trace.md',roleMarkdown());
+    await put(root,'.topics/roles/sigma.trace.md',roleMarkdownNamed('Sigma'));
+    await put(root,'.topics/method.trace.md',seal(independent(source)));
+    const incoming='.topics/work/root-method/001-handoff.trace.md';
+    const handoff=seal(independent(handoffMarkdown({task:taskMarkdown(),roleRef,rawRequired:`- purpose-method\n  - Material: exact conversation adoption method\n  - Purpose: reusable method for bounded fixture work\n  - Availability: available\n  - Material Reference: [Purpose Entry](${entryRef})`})).replace(/^  - Controlling Artifact: [^\n]+\n/m,'').replace('execute the bounded fixture task','Preserve the visible bounded fixture work and return its verified result').replace('- From: Anchor','- From: Sigma').replace(`- From Reference: [Anchor Role](${roleRef})`,`- From Reference: [Sigma Role](${sigmaRef})`).replace('- Return To: Anchor','- Return To: Sigma').replace(`- Return To Reference: [Anchor Role](${roleRef})`,`- Return To Reference: [Sigma Role](${sigmaRef})`));
+    await put(root,incoming,handoff);
+    const {execFile}=await import('node:child_process');const {promisify}=await import('node:util');const exec=promisify(execFile);
+    const cli=async(...args)=>{try {const {stdout}=await exec(process.execPath,[path.resolve('tools/tiinex-portable.mjs'),...args],{maxBuffer:20*1024*1024});return JSON.parse(stdout);}catch(e){throw new Error(`${args[0]} failed: ${e.stderr||''} ${String(e.stdout||'').slice(0,8000)}`,{cause:e});}};
+    const out=path.join(base,'carriers');
+    const first=await cli('handoff',root,'--handoff',incoming,'--workspace-id','work','--workspace-target','.topics/.workspaces/tiinex-work.workspace.md','--carrier-prefix','root-method-return','--output-dir',out);
+    assert.equal(first.status,'ready',JSON.stringify(first.actionableFindings));assert.equal(first.transport.delivery.state,'qualified-awaiting-host-surface');assert.match(first.transport.primary.sha256,/^[a-f0-9]{64}$/);
+    const parent=first.transport.primary.path;
+    const orientation=await cli('orient',parent);const route=orientation.routes[0].pointerPath;
+    const preview=await cli('ground',parent,'--route',route,'--recipient');assert.equal(preview.readiness.state,'grounded-to-act',JSON.stringify({readiness:preview.readiness,authority:preview.authority,coverage:preview.coverage}));
+    const ground=await cli('ground',parent,'--route',route,'--recipient','--continue',recipient);
+    assert.equal(ground.readiness.state,'grounded-to-act',JSON.stringify(ground.readiness));assert.equal(ground.completionQualification.taskClosure,'not-applicable');
+    assert.deepEqual(await readFile(path.join(recipient,incoming)),Buffer.from(handoff));
+    const result='# Bounded return result\n\nThe exact method and source Handoff were preserved.\n';await put(recipient,'result.md',result);
+    const qualify=await cli('qualify-return',recipient,'--result','result.md');assert.equal(qualify.status,'qualified');
+    const prep=await cli('prepare-return',recipient);assert.equal(prep.status,'ready');assert.equal(prep.authority.causalParentPath,incoming);assert.equal(prep.authority.to,'Sigma');
+    let body=await readFile(prep.scaffold.path,'utf8');
+    const values={RETURN_PURPOSE:'return the verified bounded fixture result',TRANSFER_DESCRIPTION:'return the exact result for review',TRANSFER_BOUNDARY:'bounded result only',RETURNED_MATERIAL:'bounded result',RETURNED_MATERIAL_PURPOSE:'provide the exact result',RETAINED_BY:'Sigma',RETAINED_BY_REFERENCE:sigmaRef,RETAINED_RESPONSIBILITY:'review the result',RETAINED_RESPONSIBILITY_BOUNDARY:'review remains with Sigma',EXCLUSION_KIND:'excluded-scope',EXCLUSION_DESCRIPTION:'no remote mutation',EXCLUSION_RESPONSIBLE_PARTY:'Sigma',SIGNAL_KIND:'result',SIGNAL_MEANING:'return bounded local result',DOES_NOT_MEAN:'acceptance or Task closure',MUST_NOT_CLAIM:'publication'};
+    for(const [key,value] of Object.entries(values))body=body.replaceAll(`<<TIINEX_REQUIRED:${key}>>`,value);
+    assert.doesNotMatch(body,/<<TIINEX_REQUIRED:/);await writeFile(prep.scaffold.path,body);
+    const pre=await cli('author',recipient,'--schema','tiinex.handoff.v1','--directory',prep.authority.authoredDirectory,'--parent',prep.authority.causalParentPath,'--body',prep.scaffold.path,'--preflight');assert.equal(pre.status,'qualified-preflight',JSON.stringify(pre.actionableFindings));
+    const authored=await cli('author',recipient,'--schema','tiinex.handoff.v1','--directory',prep.authority.authoredDirectory,'--parent',prep.authority.causalParentPath,'--body',prep.scaffold.path);assert.equal(authored.status,'qualified');
+    const returned=await cli('handoff',recipient,'--output-dir',out);assert.equal(returned.status,'ready',JSON.stringify(returned.actionableFindings));assert.equal(returned.transport.delivery.state,'qualified-awaiting-host-surface');
+    const child=returned.transport.primary.path;const second=await cli('orient',child);const childRoute=second.routes[0].pointerPath;
+    const grounded=await cli('ground',child,'--route',childRoute,'--recipient','--continue',successor);assert.equal(grounded.readiness.state,'grounded-to-act',JSON.stringify(grounded.readiness));assert.equal(grounded.completionQualification.taskClosure,'not-applicable');
+    assert.equal(await readFile(path.join(successor,'result.md'),'utf8'),result);assert.equal(await readFile(path.join(successor,incoming),'utf8'),handoff);assert.equal(await readFile(path.join(successor,authored.artifact.path),'utf8'),await readFile(path.join(recipient,authored.artifact.path),'utf8'));
+  } finally {await rm(base,{recursive:true,force:true});}
 });

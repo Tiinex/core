@@ -10,7 +10,10 @@ export { PORTABLE_REDUCTION_PREFLIGHT_SCHEMA_ID } from './reduction.shared.js';
 
 export function preflightPortableReduction(input = {}, options = {}) {
   const material = normalizePortableInput(input.materials || input);
-  const composition = projectReductionComposition(input, material, options);
+  // Historical sources can support Composition without becoming the local
+  // destructive candidate/Parent snapshot. Keep those proof scopes separate.
+  const compositionInput=Array.isArray(input.historicalImmutableSources)?{...input,immutableSources:[...(input.immutableSources||[]),...input.historicalImmutableSources]}:input;
+  const composition = projectReductionComposition(compositionInput, material, options);
   const eligibility = projectReductionDestructiveEligibility(input, material, composition, options);
   const inventory = buildInventory(material.records || []);
   const findings = Object.freeze([...(material.findings || []), ...(composition.findings || []), ...(eligibility.findings || [])]);
@@ -51,7 +54,7 @@ export function preflightPortableReduction(input = {}, options = {}) {
       lifecycleLexicalStatusIsDestructivePolicy: false,
       placementParentEqualsHistoricalClosureEndpoint: false,
       canonicalReductionSchemaAuthorityChanged: false,
-      destructiveEligibilityMeaning: 'eligible is exact fail-closed qualification evidence only; a separate future apply capability must enforce current state, authorization, approvals, and mutation gates'
+      destructiveEligibilityMeaning: 'eligible is exact fail-closed qualification evidence only; a separate apply capability must enforce current state, authorization, approvals, and mutation gates'
     })
   });
 }

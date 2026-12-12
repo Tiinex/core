@@ -386,6 +386,9 @@ function buildInheritedEnumeration(provider = {}, source = {}) {
       parentPackagePath: String(source.parentPackagePath || ''),
       parentPackageSha256: String(source.parentPackageSha256 || ''),
       parentWorkspaceArchivePath: String(source.archivePackagePath || ''),
+      // Preserve original coverage for source-selection decisions. Exact
+      // reuse of a bounded archive is not proof of a complete source surface.
+      parentWorkspaceCoverage: String(provider.materialization?.materialization || ''),
       authority: 'none'
     }),
     completenessEvidence: evidence,

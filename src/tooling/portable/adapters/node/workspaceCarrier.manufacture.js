@@ -88,6 +88,7 @@ export async function prepareNodeWorkspaceCarrierManufacturingInput(input = {}, 
       ...(Array.isArray(input.contentSources) ? input.contentSources : []),
       ...automaticWorkspaceContentSources
     ],
+    selectedWorkspaceMaterializations: materializations,
     compositionRoot: input.compositionRoot || options.compositionRoot,
     discoverInstalledContentSources: input.discoverInstalledContentSources === true || options.discoverInstalledContentSources === true
   });

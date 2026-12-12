@@ -301,6 +301,24 @@ export function projectSelectedHandoffCurrentWork(authority = null, records = []
     .filter((item) => item.controllingArtifactTarget);
 
   if (!handoffPath || !declarations.length) {
+    // A qualified independent Handoff can itself define its bounded transfer.
+    // Do not infer this for descendants, missing declarations, or unresolved
+    // explicit control targets. All route, Role, Required Context and root
+    // continuity qualifications still apply in composeGroundingReadiness.
+    const selected = (records || []).filter(record => record.path === handoffPath);
+    const root = selected.length === 1 ? selected[0] : null;
+    // Overall consumer grounding may be degraded solely because no host
+    // interaction mode was declared. Do not make that optional fact a new
+    // prerequisite for the exact root's work definition. The composed
+    // readiness independently checks Role binding, context and continuity.
+    if (['ready', 'degraded'].includes(authority?.status) && selectedRoute?.state === 'qualified' && root?.schemaId === 'tiinex.handoff.v1' && root.hasContinuityContext && root.hasIntegrity && !root.parentSchemaId && !root.trace && !fallbackFrontier.length && transfers.length && transfers.every(transfer => String(transfer.id || '').trim() && ['work','responsibility','work-and-responsibility'].includes(transfer.transferKind) && String(transfer.description || '').trim())) {
+      return Object.freeze({
+        state: 'selected-handoff-bounded-work', mode: 'selected-handoff-self-defined-work', actReady: true,
+        frontier: Object.freeze([]), candidates, contextCandidates: fallbackFrontier, selectedHandoff: handoffPath,
+        controls: Object.freeze([]), unresolved: Object.freeze([]),
+        boundary: 'The exact selected independent root Handoff defines its bounded work through its explicit transfer declarations. Required Entry material is method/context, not transfer or holder authority. No Task or additional control artifact is inferred.'
+      });
+    }
     return Object.freeze({
       state: fallbackFrontier.length ? 'nearest-task-frontier-resolved' : candidates.length ? 'current-candidates-without-frontier' : 'unresolved',
       mode: 'nearest-task-ancestor-fallback',

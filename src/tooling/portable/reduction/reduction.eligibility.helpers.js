@@ -1,6 +1,6 @@
 import { inferRecordMaterialRole, isDiscoveryWorkLeafEligible, MaterialRole } from '../../../workspaces/workspace.materialRole.js';
 import {
-  PORTABLE_REDUCTION_DESTRUCTIVE_CONTRACT, identity,
+  PORTABLE_REDUCTION_DESTRUCTIVE_CONTRACT, identity, qualifyRecord,
   locatorForRecord, locatorFromValue, locatorVerifiesRecord, normalizePath, resolveUniqueRecord, sameImmutableLocatorIdentity, samePath, sha256Text, stableJson
 } from './reduction.shared.js';
 
@@ -75,10 +75,23 @@ export function hasDisappearingChild(record, graph, disappearingPaths) {
   return false;
 }
 
-export function proveParentClosure({ leaf, boundaryPath, graph, disappearingPaths, records, sourceLocators, endpointProofs, snapshots }) {
+export function proveParentClosure({ leaf, boundaryPath, graph, disappearingPaths, records, sourceLocators, endpointProofs, snapshots, currentnessFacts=[] }) {
   const start = normalizePath(leaf.path || ''); const boundary = normalizePath(boundaryPath || '');
   if (!boundary) return unresolvedProof('historical-closure-endpoint-required');
-  if (disappearingPaths.has(boundary)) return blockedProof('closure-endpoint-does-not-survive');
+  let survivingReissue=null;
+  if(disappearingPaths.has(boundary)) {
+    // Entire independent root may retire only with an explicit qualified
+    // surviving reissue. The historical endpoint stays the actual root;
+    // no fabricated Parent hop to the placement artifact is permitted.
+    const endpoint=resolveUniqueRecord(records,boundary).record;
+    const matching=currentnessFacts.filter(f=>normalizePath(f.target||f.path||'')===boundary);
+    const reissue=matching.length===1?normalizeReissue(matching[0].reissue||{}):null;
+    const survivor=reissue?.qualified?resolveUniqueRecord(records,reissue.survivingArtifact).record:null;
+    if(!endpoint||endpoint.trace||endpoint.parentSchemaId||endpoint.origin||!qualifyRecord(endpoint).qualified||(graph.parentsByChild.get(boundary)||[]).length||!survivor||!qualifyRecord(survivor).qualified||!isDiscoveryWorkLeafEligible(survivor)||disappearingPaths.has(normalizePath(survivor.path)))return blockedProof('closure-endpoint-does-not-survive');
+    const fact=matching[0];
+    if(fact.qualification!=='qualified'||fact.currentness!=='current'||!nonEmptyBasis(fact.basis))return unresolvedProof('root-closure-reissue-unqualified');
+    survivingReissue=Object.freeze({...reissue,root:boundary,survivingArtifact:survivor.path});
+  }
   const pathItems = [start]; const seen = new Set([start]); let current = start;
   while (!samePath(current, boundary)) {
     const edges = (graph.parentsByChild.get(current) || []).filter((edge) => edge.state === 'qualified');
@@ -106,7 +119,7 @@ export function proveParentClosure({ leaf, boundaryPath, graph, disappearingPath
     locatorItems.push(locator);
   }
   const repositories = [...new Set(locatorItems.map((item) => item.repository).filter(Boolean))];
-  return Object.freeze({ state: 'qualified', qualified: true, code: '', path: Object.freeze(pathItems), locators: Object.freeze(locatorItems), repositories: Object.freeze(repositories), crossRepository: repositories.length > 1, nearestSurvivingBoundary: boundary });
+  return Object.freeze({ state: 'qualified', qualified: true, code: '', path: Object.freeze(pathItems), locators: Object.freeze(locatorItems), repositories: Object.freeze(repositories), crossRepository: repositories.length > 1, nearestSurvivingBoundary: survivingReissue?.survivingArtifact||boundary, ...(survivingReissue?{survivingReissue}: {}) });
 }
 
 function locatorForExternal(itemPath, sources, endpoints) {
@@ -177,11 +190,13 @@ export function proofSnapshotScopes(candidates, leafProofs) {
   const scopes = [];
   for (const candidate of candidates) if (candidate.immutableLocator?.qualified) scopes.push(candidate.immutableLocator);
   for (const proof of leafProofs) for (const locator of proof.parentSpan?.locators || []) scopes.push(locator);
-  return uniqueBy(scopes.filter((item) => item.repository || item.workspace), (item) => `${item.repository}|${item.workspace}|${item.commit}`);
+  return uniqueBy(scopes.filter((item) => item.repository || item.workspace), (item) => `${item.repository}|${item.workspace}|${item.commit}|${item.carrierSha256||''}|${item.archiveSha256||''}`);
 }
 export function snapshotMatchesScope(snapshot, scope) {
   // Both coordinates constrain the proof if both were declared. A matching
   // repository alone cannot authenticate a different Workspace (or vice versa).
+  if(scope.provider==='handoff-carrier')return Boolean(scope.carrierSha256&&scope.archiveSha256&&snapshot.carrierSha256===scope.carrierSha256&&snapshot.archiveSha256===scope.archiveSha256&&snapshot.workspace===scope.workspace);
+  if(snapshot.carrierSha256)return false;
   return Boolean((scope.repository || scope.workspace)
     && (!scope.repository || String(snapshot.repository || '').toLowerCase() === String(scope.repository).toLowerCase())
     && (!scope.workspace || snapshot.workspace === scope.workspace));
@@ -216,8 +231,10 @@ export function normalizeSnapshots(value) {
     const commit = String(item.commit || item.sha || item.ref || '').toLowerCase();
     const manifestDigest = String(item.manifestDigest || item.contentDigest || item.sha256 || '').replace(/^sha256:/, '').toLowerCase();
     const localState = item.localState === true || item.uncommitted === true;
-    const qualified = Boolean((repository && GIT_COMMIT_RE.test(commit) || workspace && SHA256_RE.test(manifestDigest)) && (!localState || SHA256_RE.test(manifestDigest)) && String(item.qualification || item.semanticState || 'qualified') === 'qualified');
-    return Object.freeze({ repository, workspace, commit, manifestDigest, localState, qualified, state: qualified ? 'qualified' : 'unresolved', basis: item.basis || '' });
+    const carrierSha256=String(item.carrierSha256||''),archiveSha256=String(item.archiveSha256||''),localManifestDigest=String(item.localManifestDigest||'');
+    const carrierQualified=carrierSha256||archiveSha256?Boolean(workspace&&SHA256_RE.test(carrierSha256)&&SHA256_RE.test(archiveSha256)&&SHA256_RE.test(manifestDigest)&&(!localState||SHA256_RE.test(localManifestDigest))):true;
+    const qualified = Boolean(carrierQualified&&(repository && GIT_COMMIT_RE.test(commit) || workspace && SHA256_RE.test(manifestDigest)) && (!localState || SHA256_RE.test(manifestDigest)) && String(item.qualification || item.semanticState || 'qualified') === 'qualified');
+    return Object.freeze({ repository, workspace, commit, manifestDigest, localState, ...(carrierSha256?{carrierSha256,archiveSha256,localManifestDigest}:{}), qualified, state: qualified ? 'qualified' : 'unresolved', basis: item.basis || '' });
   }));
 }
 
@@ -246,10 +263,10 @@ export function fixtureRetired(candidate, values) {
 }
 
 export function boundCandidate(candidate) { return Object.freeze({ path: candidate.path, action: candidate.action, repository: candidate.repository || candidate.immutableLocator?.repository || '', workspace: candidate.workspace || candidate.immutableLocator?.workspace || '', expectedDigest: String(candidate.expectedDigest || '').replace(/^sha256:/, '').toLowerCase(), classification: candidate.classification.kind, currentnessTarget: candidate.currentnessTarget || candidate.path }); }
-export function boundSnapshot(snapshot) { return Object.freeze({ repository: snapshot.repository, workspace: snapshot.workspace, commit: snapshot.commit, manifestDigest: snapshot.manifestDigest, localState: snapshot.localState, qualified: snapshot.qualified }); }
-export function boundCurrentnessFact(fact) { return Object.freeze({ target: normalizePath(fact.target || fact.path || fact.obligation || ''), state: String(fact.state || fact.operativeState || ''), currentness: String(fact.currentness || ''), qualification: String(fact.qualification || fact.semanticState || ''), basis: compactBasis(fact.basis), reissue: normalizeReissue(fact.reissue || {}) }); }
+export function boundSnapshot(snapshot) { return Object.freeze({ repository: snapshot.repository, workspace: snapshot.workspace, commit: snapshot.commit, manifestDigest: snapshot.manifestDigest, localState: snapshot.localState, ...(snapshot.carrierSha256?{carrierSha256:snapshot.carrierSha256,archiveSha256:snapshot.archiveSha256,localManifestDigest:snapshot.localManifestDigest}:{}), qualified: snapshot.qualified }); }
+export function boundCurrentnessFact(fact) { return Object.freeze({ target: normalizePath(fact.target || fact.path || fact.obligation || ''), state: String(fact.state || fact.operativeState || ''), currentness: String(fact.currentness || ''), qualification: String(fact.qualification || fact.semanticState || ''), basis: fact.basis ?? null, reissue: normalizeReissue(fact.reissue || {}) }); }
 export function boundParentProof(proof) { return Object.freeze({ child: proof.child, parent: proof.parent, qualified: proof.qualified, childLocator: boundLocator(proof.childLocator), parentLocator: boundLocator(proof.parentLocator) }); }
-export function boundLocator(locator) { const value = locatorFromValue(locator); return Object.freeze({ repository: value.repository, commit: value.commit, workspace: value.workspace, path: value.path, digest: value.digest, qualified: value.qualified, contentQualified: value.contentQualified === true, evidenceQualification: value.evidenceQualification || '' }); }
+export function boundLocator(locator) { const value = locatorFromValue(locator); return Object.freeze({ repository: value.repository, commit: value.commit, workspace: value.workspace, path: value.path, digest: value.digest, ...(value.provider==='handoff-carrier'?{provider:value.provider,carrier:value.carrier,carrierSha256:value.carrierSha256,archiveSha256:value.archiveSha256}:{}), qualified: value.qualified, contentQualified: value.contentQualified === true, evidenceQualification: value.evidenceQualification || '' }); }
 export function priorReceiptFingerprint(value = {}) { return String(value?.receipt?.inputFingerprint || value?.inputFingerprint || value?.boundInputFingerprint || ''); }
 
 export function projectPostApply(value, candidateSetDigest) {
@@ -271,7 +288,6 @@ export function sharedClosureMaterial(proofs) {
 
 export function normalizeList(value) { return Array.isArray(value) ? value : value && typeof value === 'object' ? Object.entries(value).map(([target, item]) => typeof item === 'object' && item !== null ? ({ target, ...item }) : ({ target, state: item })) : []; }
 function nonEmptyBasis(value) { return Array.isArray(value) ? value.length > 0 : typeof value === 'string' ? Boolean(value.trim()) : Boolean(value && typeof value === 'object' && Object.keys(value).length); }
-function compactBasis(value) { return typeof value === 'string' ? value.slice(0, 720) : Array.isArray(value) ? value.slice(0, 8) : value && typeof value === 'object' ? value : null; }
 function uniqueBy(values, keyFn) { const seen = new Set(); return values.filter((value) => { const key = keyFn(value); if (seen.has(key)) return false; seen.add(key); return true; }); }
 export function uniqueIssues(values) { return uniqueBy(values, (item) => `${item.code}|${item.detail}`); }
 export function issue(code, detail) { return Object.freeze({ code: String(code), detail: String(detail || '') }); }

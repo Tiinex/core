@@ -50,6 +50,20 @@ test('embedded bootstrap catalog exposes Process and Scaffold content and keeps 
     assert.equal(catalog.capabilities.scaffoldCatalog, true);
     assert.equal(catalog.capabilities.scaffoldPlanSchema, 'tiinex.scaffold.plan.v1');
     assert.equal(catalog.capabilities.scaffoldCompositePlanSchema, 'tiinex.scaffold.composite-plan.v1');
+    assert.deepEqual(catalog.entries.kinds, { purpose: 0, target: 0, other: 0 });
+    const briefRun = spawnSync(process.execPath, [entrypoint, 'catalog', '--brief', '--json', '--query', 'not-a-matching-item'], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, TIINEX_CONTENT_ROOTS: '' } });
+    assert.equal(briefRun.status, 0, briefRun.stderr || briefRun.stdout);
+    const brief = JSON.parse(briefRun.stdout);
+    for (const [section, list] of [['entries','entries'], ['processes','processes'], ['scaffolds','scaffolds'], ['documentation','entries']]) {
+      assert.equal(catalog[section].total, catalog[section][list].length);
+      assert.equal(brief[section].total, catalog[section].total, `${section}: filter must not change catalog total`);
+    }
+    assert.equal(brief.processes.roots, catalog.processes.roots);
+    assert.equal(brief.entries.status, 'blocked');
+    assert.equal(brief.processes.processes.length, 0);
+    assert.equal(brief.scaffolds.scaffolds.length, 0);
+    assert.deepEqual(brief.methodSelection, catalog.methodSelection);
+
   } finally {
     await rm(contentRoot, { recursive: true, force: true });
     await rm(extractionRoot, { recursive: true, force: true });
@@ -130,6 +144,15 @@ test('content-composed bootstrap supports black-box schema-aware authoring from 
     assert.equal(catalog.status, 'ready');
     assert.ok(catalog.schemas.total > 0);
     assert.ok(catalog.processes.processes.length > 0);
+    const focusedRun = spawnSync(process.execPath,[entrypoint,'catalog','--view','entries','--entry-kind','purpose','--json'],{encoding:'utf8',timeout:30_000,env:{...process.env,TIINEX_CONTENT_ROOTS:''}});
+    assert.equal(focusedRun.status,0,focusedRun.stderr||focusedRun.stdout);
+    const focused=JSON.parse(focusedRun.stdout);
+    assert.equal(focused.status,'ready');
+    assert.equal(focused.kind,'purpose');
+    assert.ok(focused.entries.length>0);
+    assert.ok(focused.entries.every(entry=>entry.entryKind==='purpose'&&entry.readQualified&&entry.artifactPath));
+    assert.equal(Object.hasOwn(focused,'processes'),false);
+    assert.equal(Object.hasOwn(focused,'schemas'),false);
 
     const bodyPath = path.join(workspaceRoot, 'body.md');
     await writeFile(bodyPath, '# Cold Bootstrap Author Probe\n\nBounded standalone authoring probe.\n\n## Current Read\n\nThe content-composed bootstrap is active.\n\n## Design Direction\n\nAuthor locally through the bundled content contract.\n\n## Next Artifacts\n\nnone\n', 'utf8');

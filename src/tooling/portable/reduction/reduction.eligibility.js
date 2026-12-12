@@ -8,7 +8,7 @@ import {
   normalizePath,
   parseReductionEntries,
   qualifyReductionRecord,
-  qualifyReductionGitSourceBinding,
+  qualifyReductionGitSourceBinding, qualifyReductionCarrierSourceBinding,
   sameImmutableLocatorIdentity,
   locatorFromValue,
   resolveUniqueRecord,
@@ -99,7 +99,13 @@ export function projectReductionDestructiveEligibility(input = {}, material = {}
           if (!binding.qualified) missingEvidence.push(issue(binding.reason, leafPath));
         }
       }
-      const proof = proveParentClosure({ leaf: leafRecord, boundaryPath: entry.collapseToPath, graph, disappearingPaths: semanticDisappearingPaths, records, sourceLocators, endpointProofs, snapshots });
+      const carrierDeclarations=(sourceContext?.carrierSources||[]).filter(source=>source.path===leafPath||leafPath===`${source.workspace}/${source.path}`);
+      if(leafLocator.provider==='handoff-carrier'){
+        const matched=carrierDeclarations.filter(source=>sameImmutableLocatorIdentity(locatorFromValue(source.locator),leafLocator));
+        if(!sourceContext.qualified||matched.length!==1)missingEvidence.push(issue('carrier-leaf-source-context-unresolved',leafPath));
+        else{const binding=qualifyReductionCarrierSourceBinding(matched[0],leafLocator,leafRecord);if(!binding.qualified)missingEvidence.push(issue(binding.reason,leafPath));}
+      }
+      const proof = proveParentClosure({ leaf: leafRecord, boundaryPath: entry.collapseToPath, graph, disappearingPaths: semanticDisappearingPaths, records, sourceLocators, endpointProofs, snapshots,currentnessFacts });
       leafProofs.push(Object.freeze({
         leaf: identity(leafRecord),
         immutableLocator: leafLocator,
@@ -113,7 +119,7 @@ export function projectReductionDestructiveEligibility(input = {}, material = {}
       if (proof.state === 'ambiguous') ambiguities.push(issue(proof.code || 'parent-closure-ambiguous', leafPath));
       else if (proof.state === 'unresolved') missingEvidence.push(issue(proof.code || 'parent-closure-unresolved', leafPath));
       else if (proof.state === 'blocked') blockers.push(issue(proof.code || 'parent-closure-blocked', leafPath));
-      if (proof.qualified) for (const item of proof.path.slice(0, -1)) covered.add(normalizePath(item));
+      if (proof.qualified) for (const item of (proof.survivingReissue?proof.path:proof.path.slice(0,-1))) covered.add(normalizePath(item));
     }
 
     for (const entry of entries) {
@@ -126,6 +132,10 @@ export function projectReductionDestructiveEligibility(input = {}, material = {}
   for (const candidate of semanticDisappearing) {
     const candidatePath = normalizePath(candidate.record.path || candidate.path);
     if (!covered.has(candidatePath)) blockers.push(issue('uncovered-disappearing-semantic-artifact', candidatePath));
+    if(candidate.immutableLocator?.provider==='handoff-carrier'){
+      const record=resolveUniqueRecord(records,candidatePath).record;const matching=(sourceContext?.carrierSources||[]).filter(s=>sameImmutableLocatorIdentity(locatorFromValue(s.locator),candidate.immutableLocator));
+      if(matching.length!==1||!sourceContext?.qualified||!qualifyReductionCarrierSourceBinding(matching[0],candidate.immutableLocator,record).qualified)missingEvidence.push(issue('carrier-disappearing-member-source-unqualified',candidatePath));
+    }
     assessCurrentness(candidate, currentnessFacts, records, semanticDisappearingPaths, blockers, missingEvidence, ambiguities);
   }
 

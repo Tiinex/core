@@ -9,9 +9,11 @@ import { commandInput } from './cli.command-input.js';
 import { continueGroundWithHostResult } from './cli.ground-recovery.js';
 import { groundContinuationOperationInput, materializeGroundWorkspaceCliOutput } from './cli.ground-materialize.js';
 import { runCommonAuthorCli } from './cli.common-author.js';
+import { runCommonMaintainCli } from './cli.maintain.js';
+import { runCarrierReductionPreflightCli } from './cli.reduction-carrier.js';
 import { runPrepareReturnCli } from './cli.prepare-return.js';
 import { runQualifyReturnCli } from './cli.qualify-return.js';
-import { runCommonWorkspaceInitCli } from './cli.workspace-init.js';
+import { runCommonWorkspaceInitCli, projectWorkspaceAuthoringNavigation } from './cli.workspace-init.js';
 import { runDeliverableContinuityReviewCli } from './cli.deliverable-review.js';
 import { projectCommonCliDefaultOutput } from './cli.common-output.js';
 import { runSchemasCli } from './cli.schemas.js';
@@ -122,6 +124,29 @@ function projectInventoryContinuation(result, parsed, runtime) {
   }};
 }
 
+// A blocked whole read is not a blocked work goal. Project exact safe
+// alternatives, bound to the same member AND archive; no implicit extraction.
+function projectReadContinuation(result, parsed, runtime) {
+  const member = result.exactMember;
+  const page = result.sourceRead?.range;
+  if (!member && !page) return result;
+  const carrier = path.resolve(String(parsed.positionals[0] || parsed.flags.carrier));
+  const focus = member?.focusArg || result.sourceRead.focusArg;
+  const digest = member?.sha256 || result.sourceRead.sha256;
+  const archive = member?.archiveSha256 || result.sourceRead.archiveSha256;
+  if (!digest || !archive) return result;
+  const bind = ['--expected-sha256',digest,'--expected-archive-sha256',archive];
+  const read = (offset,bytes) => projectPortableCliOperation(runtime,'discover-carrier-frontier',[carrier,'--view','focus','--focus',focus,'--read-content','--read-offset',offset,'--read-bytes',bytes,...bind]);
+  const nextOperations = {
+    ...(result.reason === 'read-content-too-large' && result.losslessText ? { readFirstPage: read(0,16384) } : {}),
+    ...(result.headingNavigation?.headings?.length ? { readAtHeading: read('<heading.startByte>',16384) } : {}),
+    ...(page?.nextOffset != null ? { readNextPage: read(page.nextOffset,page.requestedBytes) } : {}),
+    materializeExactMember: projectPortableCliOperation(runtime,'materialize-carried-member',[carrier,'--focus',focus,'--output','<new-local-file>',...bind]),
+    boundary: 'Read only the relevant exact ranges, or explicitly copy the entire member to a new local file if needed. Partial pages do not establish full content coverage. No semantic currentness, new Workspace, operator decision or automatic write is implied.'
+  };
+  return {...result,nextOperations};
+}
+
 export function portableCliRuntimeContentRoots(argv = process.argv.slice(2)) {
   const parsed = parseArgs(argv);
   const value = parsed.flags['content-sources'] || parsed.flags['content-roots'] || '';
@@ -166,13 +191,13 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
     }
   }
   if (parsed.command === 'materialize-carried-member') {
-    const allowed = new Set(['focus','output','expected-sha256','compact']);
-    if (parsed.positionals.length !== 1 || parsed.repeatedFlags.length || Object.keys(parsed.flags).some(k => !allowed.has(k)) || ['focus','output'].some(k => typeof parsed.flags[k] !== 'string') || (parsed.flags['expected-sha256'] !== undefined && typeof parsed.flags['expected-sha256'] !== 'string') || (parsed.flags.compact !== undefined && parsed.flags.compact !== true)) {
+    const allowed = new Set(['focus','output','expected-sha256','expected-archive-sha256','compact']);
+    if (parsed.positionals.length !== 1 || parsed.repeatedFlags.length || Object.keys(parsed.flags).some(k => !allowed.has(k)) || ['focus','output'].some(k => typeof parsed.flags[k] !== 'string') || (['expected-sha256','expected-archive-sha256'].some(key => parsed.flags[key] !== undefined && typeof parsed.flags[key] !== 'string')) || (parsed.flags.compact !== undefined && parsed.flags.compact !== true)) {
       writeJson(io, { schema: 'tiinex.portable.carried-member-materialization.v1', status: 'blocked', reason: 'cli-arguments-invalid' });
       return 2;
     }
     try {
-      const result = await materializeCarriedMember({ carrier: parsed.positionals[0], focus: parsed.flags.focus, output: parsed.flags.output, expectedSha256: parsed.flags['expected-sha256'] });
+      const result = await materializeCarriedMember({ carrier: parsed.positionals[0], focus: parsed.flags.focus, output: parsed.flags.output, expectedSha256: parsed.flags['expected-sha256'], expectedArchiveSha256: parsed.flags['expected-archive-sha256'] });
       writeJson(io, result, parsed.flags.compact !== true);
       return result.status === 'ready' ? 0 : 2;
     } catch (error) {
@@ -189,6 +214,7 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
     try {
       const result = await materializeCarriedWorkspace({ carrier: parsed.positionals[0], workspace: parsed.flags.workspace, output: parsed.flags.output, expectedArchiveSha256: parsed.flags['expected-archive-sha256'] });
       const output = result.status === 'ready' ? { ...result, nextOperations: {
+        ...projectWorkspaceAuthoringNavigation(result.output.path, runtime, result.output.workspaceId),
         continueSameCarrier: projectPortableCliOperation(runtime, 'handoff', [result.output.path,'--carrier-mode','workspace','--package-parent',result.source.carrier,'--package-parent-workspaces','all','--workspace-id',result.output.workspaceId,'--workspace-target',result.output.workspaceTarget,'--output-dir','<new-output-dir>']),
         independentRoot: projectPortableCliOperation(runtime, 'handoff', [result.output.path,'--carrier-mode','workspace','--new-root','--workspace-id',result.output.workspaceId,'--workspace-target',result.output.workspaceTarget,'--output-dir','<new-output-dir>']),
         boundary: 'Explicit alternative carrier intents only. Before choosing same-carrier continuation, verify that the predecessor path still has the recorded carrierSha256 and that the full predecessor working set is appropriate. A local copy does not select parentage, establish authority, or require producing a carrier when read-only work suffices.'
@@ -202,19 +228,19 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
   }
   if (parsed.command === 'discover-carrier-frontier') {
     try {
-      const allowedFlags = new Set(['carrier','scope','limit','focus','compare-carrier','full','compact','cursor','kind','workspace','depth','view','brief','read-content','process-topology','context-source','query','expected-sha256','expected-archive-sha256']);
+      const allowedFlags = new Set(['carrier','scope','limit','focus','compare-carrier','full','compact','cursor','kind','workspace','depth','view','brief','read-content','process-topology','context-source','query','expected-sha256','expected-archive-sha256','read-offset','read-bytes']);
       const unexpected = Object.keys(parsed.flags).filter((key) => !allowedFlags.has(key));
       if (unexpected.length || parsed.positionals.length > 1 || parsed.repeatedFlags.length || (parsed.positionals.length && parsed.flags.carrier !== undefined) ||
           ['full','compact','brief','read-content','process-topology'].some((key) => parsed.flags[key] !== undefined && parsed.flags[key] !== true) ||
-          ['carrier','scope','limit','focus','compare-carrier','cursor','kind','workspace','depth','view','context-source','query','expected-sha256','expected-archive-sha256'].some((key) => parsed.flags[key] === true)) {
+          ['carrier','scope','limit','focus','compare-carrier','cursor','kind','workspace','depth','view','context-source','query','expected-sha256','expected-archive-sha256','read-offset','read-bytes'].some((key) => parsed.flags[key] === true)) {
         const result = { schema: 'tiinex.portable.carrier-frontier-discovery.v1', status: 'blocked',
           reason: 'cli-arguments-invalid', unexpectedFlags: unexpected,
           detail: 'Unknown flags, extra positionals, missing flag values and invalid boolean flag values are rejected.' };
         writeJson(io, result, parsed.flags.compact !== true);
         return 2;
       }
-      const result = await discoverCarrierFrontier({ carrier: parsed.positionals[0] || parsed.flags.carrier, scope: parsed.flags.scope, limit: parsed.flags.limit, focus: parsed.flags.focus, compareCarrier: parsed.flags['compare-carrier'], cursor: parsed.flags.cursor, workspace: parsed.flags.workspace, kind: parsed.flags.kind, depth: parsed.flags.depth, view: parsed.flags.view, query: parsed.flags.query, brief: parsed.flags.brief === true, readContent: parsed.flags['read-content'] === true, processTopology: parsed.flags['process-topology'] === true, contextSource: parsed.flags['context-source'], expectedSha256: parsed.flags['expected-sha256'], expectedArchiveSha256: parsed.flags['expected-archive-sha256'], full: parsed.flags.full === true });
-      const projected = projectInventoryContinuation(projectSearchContinuation(projectDiscoveryQueryRecovery(result, parsed, runtime), runtime), parsed, runtime);
+      const result = await discoverCarrierFrontier({ carrier: parsed.positionals[0] || parsed.flags.carrier, scope: parsed.flags.scope, limit: parsed.flags.limit, focus: parsed.flags.focus, compareCarrier: parsed.flags['compare-carrier'], cursor: parsed.flags.cursor, workspace: parsed.flags.workspace, kind: parsed.flags.kind, depth: parsed.flags.depth, view: parsed.flags.view, query: parsed.flags.query, brief: parsed.flags.brief === true, readContent: parsed.flags['read-content'] === true, processTopology: parsed.flags['process-topology'] === true, contextSource: parsed.flags['context-source'], expectedSha256: parsed.flags['expected-sha256'], expectedArchiveSha256: parsed.flags['expected-archive-sha256'], readOffset: parsed.flags['read-offset'], readBytes: parsed.flags['read-bytes'], full: parsed.flags.full === true });
+      const projected = projectReadContinuation(projectInventoryContinuation(projectSearchContinuation(projectDiscoveryQueryRecovery(result, parsed, runtime), runtime), parsed, runtime), parsed, runtime);
       writeJson(io, projected, parsed.flags.compact !== true);
       return result.status === 'blocked' ? 2 : 0;
     } catch (error) {
@@ -420,6 +446,16 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
       const result = await runSchemasCli(parsed);
       writeJson(io, result, parsed.flags.compact !== true);
       return result?.findingSummary?.counts?.error ? 2 : 0;
+    }
+    if (parsed.command === 'reduction-preflight' && (parsed.flags.view==='retained'||['recovery-carrier','retire-lineage'].some(k=>Object.hasOwn(parsed.flags,k)))) {
+      const result=await runCarrierReductionPreflightCli(parsed,runtime);
+      writeJson(io,result,parsed.flags.compact!==true);
+      return result.status==='blocked'?2:0;
+    }
+    if (parsed.command === 'maintain') {
+      const result = await runCommonMaintainCli(parsed, runtime);
+      writeJson(io, result, parsed.flags.compact !== true);
+      return result.status === 'blocked' ? 2 : 0;
     }
     if (parsed.command === 'author') {
       const result = await runCommonAuthorCli(parsed, runtime);
@@ -858,7 +894,15 @@ function parseArgs(argv=[]) {
     surfaceCommand='schemas';
   } else command=({orient:'orient-handoff-package',ground:'project-grounding-readiness',receive:'qualify-cold-start',validate:'audit-handoff-package-context',handoff:'manufacture-handoff-package',author:'author',compare:'compare-source-frontiers',reconcile:'prove-source-reconciliation','audit-recovery':'audit-recovery-acceptance'})[first]||first;
   const flags={},positionals=[],repeatedFlags=[];
-  while(args.length){const token=args.shift();if(!token.startsWith('--')){positionals.push(token);continue;}const key=token.slice(2);if(Object.hasOwn(flags,key))repeatedFlags.push(key);flags[key]=!args.length||args[0].startsWith('--')?true:args.shift();}
+  while(args.length){
+    const token=args.shift();if(!token.startsWith('--')){positionals.push(token);continue;}
+    const key=token.slice(2),value=!args.length||args[0].startsWith('--')?true:args.shift();
+    if(Object.hasOwn(flags,key)){
+      if(key==='recovery-carrier'&&['maintain','reduction-preflight'].includes(command)){flags[key]=[...[flags[key]].flat(),value];continue;}
+      repeatedFlags.push(key);
+    }
+    flags[key]=value;
+  }
   return {command,flags,positionals,surfaceCommand,repeatedFlags};
 }
 

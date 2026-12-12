@@ -188,6 +188,7 @@ export async function prepareNodeHandoffManufacturingInput(input = {}, options =
   }
   const reusableContentSelection = await resolveSelectedTiinexContentSources({
     contentSources: [...(Array.isArray(input.contentSources) ? input.contentSources : []), ...automaticWorkspaceContentSources],
+    selectedWorkspaceMaterializations: workspaceMaterializations,
     compositionRoot: input.compositionRoot || options.compositionRoot,
     discoverInstalledContentSources: input.discoverInstalledContentSources === true || options.discoverInstalledContentSources === true,
     includeDevContentDependencies: input.includeDevContentDependencies,
@@ -290,6 +291,7 @@ export async function prepareNodeHandoffManufacturingInput(input = {}, options =
       enumeration: enumeration.evidence,
       workspaceEnumerations: Object.freeze(workspaceEnumerations),
       toolingBootstrap: toolingBootstrap.summary,
+      contentSourceSelectionFindings: reusableContentSelection.findings,
       runtimeSourceAlignment,
       manufacturingPreflight: Object.freeze({ state: manufacturingPreflight.state, blockers: manufacturingPreflight.blockers, findingSummary: manufacturingPreflight.findings.length }),
       reconciliationProof: reconciliationProofQualification,

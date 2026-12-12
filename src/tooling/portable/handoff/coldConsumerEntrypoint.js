@@ -1,3 +1,4 @@
+import { projectWorkspaceSnapshotContinuity } from './workspaceSnapshotContinuity.js';
 import { inspectHandoffPackageV1 } from './handoffPackageV1.inspect.js';
 
 export const HANDOFF_COLD_CONSUMER_ENTRYPOINT_PATH = '001-1-READ-BEFORE-PROCEEDING.trace.md';
@@ -36,6 +37,7 @@ export function orientColdConsumerFromHandoffPackage(input = {}) {
     endpointRoles: inspection.endpointRoles || Object.freeze([]),
     participantRoles: inspection.participantRoles || Object.freeze([]),
     groundingPointers: inspection.groundingPointers || Object.freeze([]),
+    workspaceContinuity: projectWorkspaceSnapshotContinuity(inspection),
     bootstrapInspection: inspection.bootstrapInspection || null,
     carrierProjection: inspection.carrierProjection || null,
     carrierLineage: inspection.carrierProjection?.lineage || inspection.rootArtifact?.carrierLineage || null,

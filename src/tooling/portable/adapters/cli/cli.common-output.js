@@ -158,6 +158,7 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
   // qualified next reads directly executable in the orientation receipt.
   const groundingNavigation = result.status === 'ready' && (workspaces.length || readyRouteLess) ? Object.freeze({
     reusableCatalog: projectPortableCliOperation(runtime, 'catalog', ['--brief', '--json']),
+    discoverSessionMethods: projectPortableCliOperation(runtime, 'catalog', ['--view', 'entries', '--json']),
     reusableCatalogSearch: projectPortableCliOperation(runtime, 'catalog', ['--brief', '--json', '--query', '<term>']),
     compareSchemaChoices: projectPortableCliOperation(runtime, 'catalog', ['--view', 'schemas', '--json', '--schema-ids', '<exact-schema-id,id,...>']),
     readExactRuntimeContent: projectPortableCliOperation(runtime, 'read-content', ['--source', '<source-id>', '--path', '<artifact-or-source-path>']),
@@ -198,7 +199,7 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
       options: Object.freeze(['inspect-qualified-entry-catalog', 'read-and-apply-qualified-entry-method', 'inspect-qualified-work-context', 'discover-qualified-frontier-when-Explore', 'materialize-explicit-existing-workspace-for-local-work', 'continue-explicit-carrier-parent', 'start-explicit-new-root', 'project-workspace-landing']),
       entryInventory: 'groundingNavigation.entryInventory',
       readExactEntry: 'groundingNavigation.readExactSource',
-      firstWorkBoundary: 'Orientation status ready establishes technical readiness, not a selected or completed Session Entry method, and not semantic grounding. Before choosing or applying a purpose Entry, use the shared groundingBaseline and exact material reads to form a bounded cross-Workspace picture; then qualify any operator-provided Entry or select from user intent and the qualified Entry catalog. Do not use bare inventory or an Entry label as proof of understanding. Scratch initialization alone is not a work result. No project goal is required to offer bounded safe alternatives.',
+      firstWorkBoundary: 'Orientation status ready establishes technical readiness, not a selected or completed Session Entry method, and not semantic grounding. Before choosing or applying a purpose Entry, use the shared groundingBaseline and exact material reads to form a bounded cross-Workspace picture; then qualify any operator-provided Entry or select a suitable purpose from user intent and the qualified Entry catalog. Independently qualify a Target from observed host context and compose both methods, using the same guidance for explicit and discovered choices. Do not use bare inventory or an Entry label as proof of understanding. Scratch initialization alone is not a work result. No project goal is required to offer bounded safe alternatives.',
       exploreDiscovery: 'exploreDiscovery',
       groundingBaseline: 'groundingBaseline',
       groundingNavigation: 'groundingNavigation',
@@ -210,7 +211,7 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
       ...sessionScratch,
       kind: 'prepare-local-session-scratch',
       groundingNavigation: 'groundingNavigation',
-      beforeInitialization: 'Qualify the selected Entry or choose the method from the actual goal. Establish a meaningful durable domain identity when the bounded work already makes it clear; otherwise use optional provisional scratch. This is not a required first mutation.'
+      beforeInitialization: 'Qualify the selected Entry (purpose) or choose it from the actual goal, then independently qualify the applicable Target from the observed host. Read both exact methods before applying them. Establish a meaningful durable domain identity when the bounded work already makes it clear; otherwise use optional provisional scratch. This is not a required first mutation.'
     }) : null;
   return Object.freeze({
     schema: result.schema,
@@ -229,12 +230,18 @@ function projectOrientDefault(result = {}, parsed = {}, runtime = {}) {
     exploreDiscovery,
     groundingNavigation,
     sessionScratch,
+    workspaceContinuity: compactWorkspaceContinuity(result.workspaceContinuity),
     findingSummary: result.findingSummary || null,
     actionableFindings: Object.freeze(actionableFindings.slice(0, 20)),
     actionableFindingsOmitted: Math.max(0, actionableFindings.length - 20),
     detail: detailReceipt(parsed),
     boundary: 'Common default orientation projection. It preserves route/workspace qualification, selection, non-authority, actionable findings, and the exact grounding route while moving package topology, endpoint-role, and closure receipts behind --full.'
   });
+}
+
+function compactWorkspaceContinuity(value) {
+  if (!value) return null;
+  return Object.freeze({state:value.state, workspaces:Object.freeze((value.workspaces||[]).map(w=>Object.freeze({workspaceId:w.workspaceId,state:w.state,selectedCount:w.selectedCount,inspectedCount:w.inspectedCount,outsideScopeTraceCount:w.outsideScopeTraceCount,localAttentionCount:w.localAttentionCount,externalRecoveryCount:w.externalRecoveryCount,localAttention:Object.freeze((w.localAttention||[]).slice(0,2).map(d=>Object.freeze({path:d.path,state:d.state}))),localFindingsOmitted:Math.max(0,(w.localAttentionCount||0)-2)}))),boundary:value.boundary,details:'orient --full projects the exact archive identities and bounded local/external findings; inspect affected trace lineage for deeper detail.'});
 }
 
 function projectLocalSessionScratchStart(runtime = {}, carriedWorkspaces = []) {
@@ -262,17 +269,17 @@ function projectLocalSessionScratchStart(runtime = {}, carriedWorkspaces = []) {
     }),
     firstWorkDecision: Object.freeze({
       trigger: 'on-a-later-user-turn-with-bounded-reusable-working-content-or-at-natural-stop',
-      positive: 'Before finalizing that turn, identify a truthful bounded provisional result or working direction. If locally writable and qualified, check the applicable schema and Parent, run author --preflight and author in the session Workspace, then manufacture, verify and make the first pointerless carrier available after the first meaningful qualified state, using the actual owning Workspace and its explicit identity/target binding. Do not require an accepted Project or a request to save.',
+      positive: 'Before finalizing that turn, identify a truthful bounded provisional result or working direction. If locally writable and qualified, check the applicable schema and Parent, run author --preflight and author in the session Workspace, then manufacture, verify and make the first pointerless carrier available after the first meaningful qualified state, using the actual owning Workspace and its explicit identity/target binding. Continue feasible delegated work after the recovery point; do not require a new operator decision, accepted Project or request to save.',
       negative: 'For greetings, a single vague suggestion, explicit no-write, missing qualified schema/Parent, or non-documentable content, do not author a placeholder; defer, or state the exact blocker, and revisit when material circumstances change.',
       fidelity: 'Separate what the user expressed from assistant suggestions, possible plans, and accepted decisions. Initial content need not be a settled project.',
       boundary: 'Future-turn decision aid only. This field does not watch later messages, perform authoring, establish authority, or establish a delivered carrier.'
     }),
     deliverableBoundaryReview: Object.freeze({
-      trigger: 'once-a-new-reusable-local-file-is-produced-and-verified-but-before-the-final-delivery-link',
+      trigger: 'before-final-delivery-when-actual-file-or-carrier-coverage-is-not-yet-established',
       command: 'review-deliverable --artifact <actual-output-file> --workspace <prepared-local-scratch-dir>',
       invocationTemplate: projectPortableCliOperation(runtime, 'review-deliverable', ['--artifact', '<actual-output-file>', '--workspace', '<prepared-local-scratch-dir>', '--workspace-id', '<qualified-workspace-id>']),
       verifyMemberAfterManufacture: projectPortableCliOperation(runtime, 'review-deliverable', ['--artifact', '<actual-output-file>', '--workspace', '<prepared-local-scratch-dir>', '--workspace-id', '<qualified-workspace-id>', '--carrier', '<manufactured-carrier-path>']),
-      purpose: 'Obtain observed work-result file existence, hash, and whether it resides in the supplied local working root; use the actual reusable output, not the outgoing transport ZIP itself; then decide whether to qualify and deliver a carrier or defer with a concrete reason.',
+      purpose: 'Obtain observed work-result file existence, hash, and whether it resides in the supplied local working root; use the actual reusable output, not the outgoing transport ZIP itself; resolve or disclose actual missing material within the existing work. Do not repeat established coverage checks or treat the advisory as a new operator decision.',
       limitation: 'Read-only opt-in check, not a host hook, monitoring guarantee, qualified Topic validation, or proof that all material followed the carrier. Optional exact-member verification binds a local artifact and explicit Workspace ID to inspected Package V1 bytes. Its use in ordinary ChatGPT Web is experimental.'
     }),
     firstCheckpoint: carriedWorkspaces.length
@@ -347,7 +354,16 @@ function projectGroundDefault(result = {}, parsed = {}, runtime = {}) {
   const capsule = result?.capsule || {};
   const actionableFindings = actionable(result);
   const continuing = typeof parsed?.flags?.continue === 'string' && parsed.flags.continue.length > 0;
-  const explicitRequiredBodies = typeof parsed?.flags?.['include-required-context'] === 'string' && parsed.flags['include-required-context'].length > 0;
+  const explicitRequiredBodies = parsed?.flags?.recipient === true || (typeof parsed?.flags?.['include-required-context'] === 'string' && parsed.flags['include-required-context'].length > 0);
+  const requiredContextProjection = Object.freeze({
+      declared: Number(required.declared || 0),
+      matchedInWorkspaceSnapshots: Number(required.matchedInWorkspaceSnapshots || 0),
+      missingFromWorkspaceSnapshots: Number(required.missingFromWorkspaceSnapshots || 0),
+      items: Object.freeze((continuing && !explicitRequiredBodies ? [] : orderedRecipientContext(required.items || [], parsed, result.authority)).map(projectRequiredContextItem)),
+      itemsOmitted: Number(required.itemsOmitted || 0) + (continuing && !explicitRequiredBodies ? (required.items || []).length : 0),
+      bodiesProjected: Number(required.bodiesProjected || 0),
+      bodiesAvailable: Number(required.bodiesAvailable || 0)
+    });
   return Object.freeze({
     schema: result.schema,
     operation: result.operation || 'project-grounding-readiness',
@@ -357,6 +373,7 @@ function projectGroundDefault(result = {}, parsed = {}, runtime = {}) {
     readiness: compactReadiness(result.readiness),
     completionQualification: compactCompletionQualification(result.completionQualification),
     authority: compactGroundAuthority(result.authority),
+    ...(parsed?.flags?.recipient ? { interpretationOrder: 'Understand qualified Role and Project context as a whole; interpret the selected Handoff and Task within that responsibility. Required Role material is not itself a holder assignment. Read bounded current work and unresolved authority before acting.', requiredContext: requiredContextProjection } : {}),
     recipientContract: projectRecipientContract({ result, required, currentWork, continuity, parsed, runtime }),
     orchestrationReadiness: compactOrchestrationReadiness(result.orchestrationReadiness),
     delegationReadiness: compactDelegationReadinessSummary(result.delegationReadiness),
@@ -372,15 +389,7 @@ function projectGroundDefault(result = {}, parsed = {}, runtime = {}) {
       sourceSufficiency: compactSourceSufficiency(capsule.sourceEvidence),
       recipientReading: projectRecipientReading({ required, currentWork, parsed, runtime })
     }),
-    requiredContext: Object.freeze({
-      declared: Number(required.declared || 0),
-      matchedInWorkspaceSnapshots: Number(required.matchedInWorkspaceSnapshots || 0),
-      missingFromWorkspaceSnapshots: Number(required.missingFromWorkspaceSnapshots || 0),
-      items: Object.freeze((continuing && !explicitRequiredBodies ? [] : (required.items || [])).map(projectRequiredContextItem)),
-      itemsOmitted: Number(required.itemsOmitted || 0) + (continuing && !explicitRequiredBodies ? (required.items || []).length : 0),
-      bodiesProjected: Number(required.bodiesProjected || 0),
-      bodiesAvailable: Number(required.bodiesAvailable || 0)
-    }),
+    ...(!parsed?.flags?.recipient ? { requiredContext: requiredContextProjection } : {}),
     currentWork: Object.freeze({
       state: String(currentWork.state || ''),
       authorityMode: String(currentWork.authorityMode || ''),
@@ -470,19 +479,23 @@ function projectRecipientContract({ result = {}, required = {}, currentWork = {}
   const selectedHandoff = String(currentWork?.handoffContract?.selectedHandoff || '');
   return Object.freeze({
     state: String(result?.readiness?.state || '') === 'grounded-to-act' ? 'bounded-work-contract-qualified' : 'bounded-work-contract-not-ready',
+    sessionMethodDiscovery: Object.freeze({ candidates: projectPortableCliOperation(runtime, 'catalog', ['--view','entries','--json']), targetCandidates: projectPortableCliOperation(runtime, 'catalog', ['--view','entries','--entry-kind','target','--json']), boundary: 'After exact routed grounding, compose applicable work purpose (including explicitly qualified Entry context when present) with Target from the actual host. Method choice does not select a new route or transfer.' }),
     workspaceLifecycle: Object.freeze({
+      additionalExactWorkspaceCopy: projectPortableCliOperation(runtime, 'ground', [packageArg, ...(route ? ['--route', route] : []), ...(holderRole ? ['--holder-role', holderRole] : []), ...(typeof flags['holder-assignment-mode'] === 'string' ? ['--holder-assignment-mode', flags['holder-assignment-mode']] : []), '--workspace', '<exact-workspace-id>', '--materialize-workspace', '<new-local-dir>']),
+      additionalCopyBoundary: 'After qualified routed grounding, copy an additional complete snapshot without attaching the route or return state to it. Actual mutation authority remains separately qualified.',
       receivedSnapshot: 'immutable-qualified-carried-input',
       continuedWorkspace: 'writable-local-continuation',
       runtimeState: '.tiinex/* is runtime-only and excluded from canonical return manufacture'
     }),
     may: Object.freeze([
-      'Materialize the exact selected carried Workspace locally after grounded-to-act, then mutate only within the qualified selected-Handoff bounded-work scope.',
-      selectedHandoffBoundedWork ? 'Create or edit local Workspace work-product files only when required by the exact selected Handoff bounded-work contract.' : 'Create or edit local Workspace work-product files required by the exact selected-Handoff-controlled Task.',
+      'Interpret the bounded transfer within the qualified Role responsibility. Where an independently qualified Role mandate already establishes responsibility and sufficient authority, act proportionately; where ownership lies elsewhere, initiate toward that owner without assuming their authority. The transfer alone establishes no broader mandate.',
+      'Materialize the exact selected carried Workspace locally after grounded-to-act. The selected Handoff authorizes its bounded work; separately qualified Role authority remains distinct.',
+      selectedHandoffBoundedWork ? 'For the selected transfer, create or edit local Workspace work-product files required by the exact Handoff bounded-work contract.' : 'Create or edit local Workspace work-product files required by the exact selected-Handoff-controlled Task.',
       'Author the durable return Handoff as bounded-result transport after producing or verifying the result to be returned; this does not establish Task completion or closure.'
     ]),
     mayNot: Object.freeze([
       'Do not perform remote mutation, publication, release, or other remote write unless separately and explicitly authorized.',
-      'Do not broaden beyond the qualified selected-Handoff bounded-work scope or manufacture missing source facts.',
+      'Do not broaden the selected-Handoff transfer itself, assume an unqualified Role mandate, or manufacture missing source facts.',
       'Do not treat grounded-to-act, projected Done Criteria text, your own free-text criteria evaluation, or a declared return protocol as proof of bounded-work completion or Task closure.',
       'Do not treat availability of qualify-return/prepare-return, a declared Return To endpoint, or a declared return protocol as evidence that return is the current next action; grounding does not qualify return timing. A separate qualify-return receipt must establish the transition for one exact verified bounded result before prepare-return can run.',
       'Do not treat loose Workspace/result/Evidence/Handoff files as the normal external return transport.'
@@ -496,7 +509,8 @@ function projectRecipientContract({ result = {}, required = {}, currentWork = {}
       state: String(currentWork.state || ''),
       mode: String(currentWork.authorityMode || ''),
       selectedHandoff,
-      taskFrontier: Object.freeze((currentWork.frontier || []).slice(0, 12).map(projectCurrentWorkItem)),
+      taskFrontier: Object.freeze((currentWork.frontier || []).slice(0, 12).map(item=>projectCurrentWorkItem({...item,contentProjected:false}))),
+      bodyNavigation: 'Exact projected current-work bodies are in currentWork.frontier; not repeated here.',
       contextOnlyTaskCandidates: Object.freeze((currentWork.contextCandidates || []).slice(0, 12).map(projectCurrentWorkItem)),
       controlTargets: Object.freeze((currentWork?.handoffContract?.controls || []).slice(0, 12).map((item) => Object.freeze({ transferId: String(item?.id || ''), transferKind: String(item?.transferKind || ''), target: String(item?.controllingArtifactTarget || ''), resolvedPath: String(item?.resolvedPath || ''), state: String(item?.state || ''), schemaId: String(item?.schemaId || '') }))),
       boundary: String(currentWork?.handoffContract?.boundary || '')
@@ -747,7 +761,9 @@ function projectHandoffDefault(result = {}, parsed = {}) {
   const carrierDimension = String(carrier.lineage?.dimension || result.carrierLineage?.dimension || '');
   const projectedFilename = String(primary?.projectedFilename || human.primary?.filename || '');
   const startPath = String(carrier.startPath || human.primary?.startPath || `${HANDOFF_PACKAGE_V1_ARTIFACT_ROOT_DIMENSION}-1-READ-BEFORE-PROCEEDING.trace.md`);
-  const routingText = routing?.continueFrom && startPath && projectedFilename ? canonicalHandoffRoutingText(startPath, String(routing.continueFrom || '')) : '';
+  const routingText = routing?.continueFrom && startPath && projectedFilename
+    ? canonicalHandoffRoutingText(startPath, String(routing.continueFrom || ''))
+    : routing?.authority === 'qualified-package-start-only' ? String(routing.content || '') : '';
   const actionableFindings = actionable(result);
   const delivery = projectHandoffDeliveryQualification(result, primary, human);
   return Object.freeze({
@@ -816,7 +832,8 @@ function projectHandoffDeliveryQualification(result = {}, primary = null, human 
   const verification = result.verification || {};
   const normalEmission = human.normalEmissionBoundary || {};
   const packagePath = String(primary?.path || '');
-  const packageWritten = String(primary?.status || '') === 'written' && Boolean(packagePath);
+  const packageWritten = ['written', 'already-present-identical'].includes(String(primary?.status || '')) && Boolean(packagePath);
+  const exactByteIdentity = /^[a-f0-9]{64}$/.test(String(primary?.sha256 || '')) && Number.isSafeInteger(primary?.bytes) && primary.bytes > 0;
   const roundtripPassed = String(verification.roundtrip || '') === 'passed';
   const packageInspectionValid = String(verification.packageInspection || '') === 'valid';
   const preflightQualified = String(verification.preflight || '') === 'qualified';
@@ -824,6 +841,7 @@ function projectHandoffDeliveryQualification(result = {}, primary = null, human 
   const exactNormalEmission = canonicalPayloadCount === 1 && (normalEmission.allowed || []).includes('package-file');
   const qualified = String(result.status || '') === 'ready'
     && packageWritten
+    && exactByteIdentity
     && preflightQualified
     && packageInspectionValid
     && roundtripPassed
@@ -927,7 +945,7 @@ function compactGroundAuthority(authority = {}) {
       purpose: String(handoff.purpose || ''), from: String(handoff.from || ''), to: String(handoff.to || ''),
       completionExpectation: handoff.completionExpectation || null,
       transfers: Object.freeze((handoff.transfers || []).map((item) => Object.freeze({
-        id: String(item.id || ''), transferKind: String(item.transferKind || ''), controllingArtifactTarget: String(item.controllingArtifactTarget || ''), boundary: String(item.boundary || '')
+        id: String(item.id || ''), transferKind: String(item.transferKind || ''), description: String(item.description || ''), controllingArtifactTarget: String(item.controllingArtifactTarget || ''), boundary: String(item.boundary || '')
       }))),
       basis: String(handoff.provenance?.basis || '')
     }),
@@ -1053,6 +1071,21 @@ function compactOrchestrationReadiness(value = {}) {
     }),
     boundary: 'Decision-facing orchestration summary only; detailed guidance/delegation diagnostics remain available with --full.'
   });
+}
+
+function orderedRecipientContext(items, parsed, authority = {}) {
+  if (!parsed?.flags?.recipient) return items;
+  const holder = authority?.holderBinding;
+  const rolePath = String(holder?.provenance?.roleArtifactPath || holder?.sourceDetail?.roleArtifactPath || '');
+  const rank = item => {
+    if (item.state !== 'qualified') return 3;
+    if (item.sourceSchemaId === 'tiinex.party.role.v1') {
+      const exact = rolePath && (rolePath === `${item.workspaceId}/${item.innerPath}` || rolePath === `${item.workspaceId}::${item.innerPath}` || rolePath === item.innerPath);
+      return exact ? 0 : 1;
+    }
+    return item.sourceSchemaId === 'tiinex.project.v1' ? 2 : 3;
+  };
+  return [...items].sort((a,b) => rank(a)-rank(b));
 }
 
 function projectRequiredContextItem(item = {}) {

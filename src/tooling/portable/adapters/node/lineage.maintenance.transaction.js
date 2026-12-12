@@ -1,7 +1,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { access, lstat, mkdir, open, readFile, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, rename, rm, rmdir } from 'node:fs/promises';
 import { sha256Hex, stableFingerprintBytes, utf8Bytes } from '../../../../export/package.bytes.js';
 
 export const LINEAGE_MAINTENANCE_TRANSACTION_SCHEMA_ID = 'tiinex.portable.lineage-maintenance-transaction.v1';
@@ -107,6 +107,7 @@ export async function initializeLineageMaintenanceTransaction({ transactionId, p
           fromPath: item.fromPath,
           toPath: item.toPath,
           createdOutput: item.kind === 'artifact-create',
+          ...(item.kind === 'artifact-delete' ? { deletedOutput: true } : {}),
           inputFingerprint: String(input.fingerprint || ''),
           afterFingerprint: String(item.afterFingerprint || ''),
           ...(input.sha256 ? { inputSha256: String(input.sha256) } : {}),
@@ -245,6 +246,22 @@ async function recoverTransactionGroup(group, roots, options = {}) {
   }
   if (findings.length) return recoveryBlocked(group.transactionId, findings);
 
+  // Before any recovery write, check the physical path chain for every
+  // participant, live input/output and backup. A moved directory must not
+  // redirect recovery outside the Workspace. This is a cooperative local
+  // filesystem boundary, not a guarantee against concurrent hostile races.
+  for(const [workspaceId,journal] of journals){
+    const root=roots.get(workspaceId);
+    try{
+      for(const change of journal.changes||[]){
+        await assertPhysicalRecoveryPath(root,change.fromPath);
+        await assertPhysicalRecoveryPath(root,change.toPath);
+        await assertPhysicalRecoveryPath(root,path.posix.join('.tiinex',TRANSACTION_DIR_NAME,group.transactionId,'backup',change.fromPath));
+      }
+    }catch(error){findings.push(finding('error','lineage-maintenance.recovery.unsafe-path','Recovery refuses a nonphysical path; retain original journal and backup.',{workspaceId,reason:String(error.message||error)}));}
+  }
+  if(findings.some(item=>item.severity==='error'))return recoveryBlocked(group.transactionId,findings);
+
   const phases = new Set([...journals.values()].map((journal) => String(journal.phase || '')));
   if (phases.size > 1) findings.push(finding('info', 'lineage-maintenance.recovery.phase-divergence', 'Participant journals were interrupted at different durable phases; recovery uses the conservative transaction-wide disposition.', { phases: [...phases].sort() }));
   const committed = [...journals.values()].every((journal) => journal.phase === 'committed');
@@ -253,6 +270,10 @@ async function recoverTransactionGroup(group, roots, options = {}) {
       const root = roots.get(workspaceId);
       for (const change of journal.changes || []) {
         const target = safeJoin(root, change.toPath);
+        if (change.deletedOutput) {
+          if (await exists(target)) findings.push(finding('error', 'lineage-maintenance.recovery.committed-deletion-drift', `Committed removal path was reoccupied before recovery: ${workspaceId}::${change.toPath}`, { workspaceId, path: change.toPath }));
+          continue;
+        }
         if (!await exists(target)) findings.push(finding('error', 'lineage-maintenance.recovery.committed-output-missing', `Committed output is missing: ${workspaceId}::${change.toPath}`, { workspaceId, path: change.toPath }));
         else {
           const actual = await fingerprintFile(target);
@@ -276,7 +297,7 @@ async function recoverTransactionGroup(group, roots, options = {}) {
     const backups = new Map();
     for (const change of journal.changes || []) {
       if (!change.createdOutput) inputs.set(change.fromPath, change.inputFingerprint);
-      outputs.set(change.toPath, change.afterFingerprint);
+      if (!change.deletedOutput) outputs.set(change.toPath, change.afterFingerprint);
       if (change.inputSha256) inputHashes.set(change.fromPath, change.inputSha256);
       if (change.afterSha256) outputHashes.set(change.toPath, change.afterSha256);
       const backup = safeJoin(txRoot, path.posix.join('backup', change.fromPath));
@@ -426,10 +447,21 @@ export async function writeFileDurable(target, value) {
 }
 
 async function readJson(target) { return JSON.parse(await readFile(target, 'utf8')); }
-async function fingerprintFile(target) { return stableFingerprintBytes(await readFile(target)); }
-async function exists(target) { try { await access(target); return true; } catch { return false; } }
+async function fingerprintFile(target) { const info=await lstat(target); if (!info.isFile() || info.isSymbolicLink()) throw Error(`lineage-maintenance.recovery.not-regular:${target}`); return stableFingerprintBytes(await readFile(target)); }
+async function exists(target) { try { await lstat(target); return true; } catch(error) { if (error.code === 'ENOENT') return false; throw error; } }
 export async function syncDirectory(directory) { let handle; try { handle = await open(directory, 'r'); await handle.sync(); } catch {} finally { await handle?.close().catch(() => {}); } }
 function normalizeRoots(value) { const out = new Map(); if (value instanceof Map) return new Map([...value].map(([k,v]) => [String(k), path.resolve(String(v))])); for (const [k,v] of Object.entries(value || {})) if (v) out.set(String(k), path.resolve(String(v))); return out; }
+async function assertPhysicalRecoveryPath(root,relative){
+  const absolute=safeJoin(root,relative), parts=path.relative(root,absolute).split(path.sep);
+  let current=root;
+  const rootInfo=await lstat(root);
+  if(!rootInfo.isDirectory()||rootInfo.isSymbolicLink()||!parts[0])throw Error(`unsafe-root-or-path:${relative}`);
+  for(let i=0;i<parts.length;i++){
+    current=path.join(current,parts[i]);
+    let info;try{info=await lstat(current);}catch(e){if(e.code==='ENOENT')return;throw e;}
+    if(info.isSymbolicLink()||!(i===parts.length-1?info.isFile():info.isDirectory()))throw Error(`unsafe-recovery-path:${relative}`);
+  }
+}
 function safeJoin(root, relative) { const absolute = path.resolve(root, String(relative || '')); const prefix = path.resolve(root) + path.sep; if (absolute !== path.resolve(root) && !absolute.startsWith(prefix)) throw new Error(`lineage-maintenance.path-outside-workspace:${relative}`); return absolute; }
 function finding(severity, code, message, params = {}) { return Object.freeze({ severity, code, message, params: Object.freeze(params) }); }
 function summarize(findings) { const counts = { error: 0, warning: 0, info: 0, total: findings.length }; for (const item of findings) if (counts[item.severity] !== undefined) counts[item.severity] += 1; return Object.freeze({ status: counts.error ? 'error' : counts.warning ? 'warning' : 'clean', counts: Object.freeze(counts) }); }

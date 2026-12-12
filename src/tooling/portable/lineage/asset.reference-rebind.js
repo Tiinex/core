@@ -54,3 +54,27 @@ export function projectAssetReferenceRebind({ markdown, sourcePath, assetPaths }
   return Object.freeze({status:findings.length?'blocked':'ready', sourcePath, markdown:rebuilt, refs:Object.freeze(refs), findings:Object.freeze(findings), beforeFingerprint:stableFingerprintBytes(utf8Bytes(text)), afterFingerprint:stableFingerprintBytes(utf8Bytes(rebuilt))});
 }
 function splitSuffix(s) { const index=s.search(/[?#]/);return index<0?[s]:[s.slice(0,index),s.slice(index)]; }
+
+// A read-only local-reference projection for maintenance. Inline destinations,
+// reference definitions and HTML href/src are recognized without attempting to
+// rewrite a body or infer semantic equivalence. Repository-root spellings are
+// possible local references, not published authority. External URLs are never
+// rebound or treated as live local dependencies.
+export function inspectLocalMarkdownReferences({markdown='', sourcePath=''}) {
+  const text=String(markdown), refs=[];
+  const add=(raw,kind)=>{
+    const token=String(raw).trim().replace(/^<|>$/g,'');
+    if(!token || token.startsWith('#') || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(token) || token.includes('::'))return;
+    let decoded;
+    try{decoded=decodeURIComponent(splitSuffix(token)[0]);}catch{return;}
+    if(!decoded || /[\\\u0000-\u001f]/.test(decoded))return;
+    const relative=decoded.startsWith('/')?decoded.slice(1):path.posix.normalize(path.posix.join(path.posix.dirname(sourcePath),decoded));
+    if(relative && relative!=='..' && !relative.startsWith('../'))refs.push({target:relative,locator:token,kind});
+    if(decoded.startsWith('.topics/') && decoded!==relative)refs.push({target:path.posix.normalize(decoded),locator:token,kind:'possible-workspace-root'});
+  };
+  // Match plain or angle-wrapped destinations, with optional link title.
+  for(const m of text.matchAll(/!?\[[^\]\r\n]*\]\(\s*(<[^>\r\n]+>|[^\s)\r\n]+)(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\)))?\s*\)/g))add(m[1],'inline-markdown');
+  for(const m of text.matchAll(/^ {0,3}\[[^\]\r\n]+\]:\s*(<[^>\r\n]+>|[^\s\r\n]+)(?:\s+.*)?$/gm))add(m[1],'markdown-definition');
+  for(const m of text.matchAll(/\b(?:href|src)\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s>]+))/gi))add(m[1]||m[2]||m[3],'html-attribute');
+  return refs;
+}

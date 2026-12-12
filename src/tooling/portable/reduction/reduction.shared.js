@@ -4,7 +4,7 @@ import { auditPortableRecord } from '../audit/audit.capability.js';
 import { isDiscoveryWorkLeafEligible } from '../../../workspaces/workspace.materialRole.js';
 import { schemaIdIsOrDescendsFrom } from '../../../schemas/resolver.js';
 import { verifyC14nV2TargetSelfDigest } from '../../../integrity/integrity.c14nV2.js';
-import { parseReductionGitPermalink } from './reduction.sourceContext.js';
+import { parseReductionGitPermalink, parseReductionCarrierLocator } from './reduction.sourceContext.js';
 
 export const PORTABLE_REDUCTION_PREFLIGHT_SCHEMA_ID = 'tiinex.portable.reduction-preflight.v1';
 export const PORTABLE_REDUCTION_COMPOSITION_SCHEMA_ID = 'tiinex.portable.reduction-composition.v1';
@@ -46,6 +46,7 @@ export function safeCode(value = '') { return String(value || 'unresolved').toLo
 export function escapeRegExp(value = '') { return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 export function linkPath(value = '') {
   const text = String(value || '').trim();
+  const carrier=parseReductionCarrierLocator(text);if(carrier)return carrier.path;
   const github = text.match(GITHUB_IMMUTABLE_BLOB_RE);
   if (github) return normalizePath(github[4]);
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
@@ -167,10 +168,12 @@ function labeledText(block, label) { return String(block.match(new RegExp(`^\\s*
 
 export function locatorFromValue(value = {}) {
   if (typeof value === 'string') {
+    const carrier=parseReductionCarrierLocator(value);if(carrier)return carrierLocator(carrier);
     const github = value.match(GITHUB_IMMUTABLE_BLOB_RE);
     if (!github) return unqualifiedLocator('immutable-locator-unqualified');
     return Object.freeze({ qualified: true, contentQualified: false, state: 'immutable-git', provider: 'github', repository: `${github[1]}/${github[2]}`, commit: github[3].toLowerCase(), workspace: '', path: normalizePath(github[4]), permalink: value, digest: '', basis: 'explicit-commit-pinned-permalink', evidenceQualification: 'unresolved', blocker: 'immutable-content-binding-unresolved' });
   }
+  if(value.provider==='handoff-carrier'||value.carrier)return carrierLocator(value);
   const repository = String(value.repository || value.repo || '').trim();
   const commit = String(value.commit || value.sha || value.ref || '').trim().toLowerCase();
   const workspace = String(value.workspace || value.workspaceId || '').trim();
@@ -185,12 +188,31 @@ export function locatorFromValue(value = {}) {
   return Object.freeze({ qualified: addressQualified, contentQualified, state: addressQualified ? 'immutable-git' : 'unqualified', provider: String(value.provider || 'explicit'), repository, commit, workspace, path: sourcePath, permalink, digest, basis, evidenceQualification, blocker: !addressQualified ? 'immutable-locator-unqualified' : contentQualified ? '' : 'immutable-content-binding-unresolved' });
 }
 
+function carrierLocator(value) {
+  const declared=parseReductionCarrierLocator(value.locator||`${value.carrier}::${value.workspace}::${value.path}`);
+  if(!declared||declared.carrier!==value.carrier||declared.workspace!==value.workspace||declared.path!==value.path)return unqualifiedLocator('carrier-locator-unqualified');
+  const carrierSha256=String(value.carrierSha256||''),archiveSha256=String(value.archiveSha256||''),digest=String(value.digest||'');
+  const evidenceQualification=String(value.qualification||value.evidenceQualification||'');
+  const contentQualified=[carrierSha256,archiveSha256,digest].every(x=>/^[a-f0-9]{64}$/.test(x))&&evidenceQualification==='qualified'&&nonEmptyBasis(value.basis);
+  return Object.freeze({...declared,provider:'handoff-carrier',repository:'',commit:'',permalink:'',carrierSha256,archiveSha256,digest,qualified:true,contentQualified,state:'immutable-carrier',evidenceQualification,basis:value.basis||'',blocker:contentQualified?'':'immutable-content-binding-unresolved'});
+}
+
+export function qualifyReductionCarrierSourceBinding(source, locator, record) {
+  const address=locatorFromValue(source?.locator||'');
+  if(address.provider!=='handoff-carrier'||locator?.provider!=='handoff-carrier'||!sameImmutableLocatorIdentity(address,locator))return {qualified:false,reason:'carrier-source-identity-mismatch'};
+  if(!locatorVerifiesRecord(locator,record))return {qualified:false,reason:'carrier-source-content-unverified'};
+  if(source.integrity?.method!=='sha256'||source.integrity.value!==locator.digest)return {qualified:false,reason:'carrier-source-declared-integrity-mismatch'};
+  return {qualified:true,reason:''};
+}
+
 export function locatorVerifiesRecord(locator = {}, record = {}) {
   if (!locator?.qualified || locator?.contentQualified !== true || !record?.markdown) return false;
+  if(locator.provider==='handoff-carrier'&&record.path!==locator.path&&record.path!==`${locator.workspace}/${locator.path}`)return false;
   return String(locator.digest || '').toLowerCase() === sha256Text(record.markdown || '').toLowerCase();
 }
 
 export function sameImmutableLocatorIdentity(left = {}, right = {}) {
+  if(left.provider==='handoff-carrier'||right.provider==='handoff-carrier')return Boolean(left.qualified&&right.qualified&&left.provider===right.provider&&left.carrier===right.carrier&&left.workspace===right.workspace&&left.path===right.path&&(!left.carrierSha256||!right.carrierSha256||left.carrierSha256===right.carrierSha256)&&(!left.archiveSha256||!right.archiveSha256||left.archiveSha256===right.archiveSha256));
   return Boolean(left?.qualified && right?.qualified
     && String(left.repository || '').toLowerCase() === String(right.repository || '').toLowerCase()
     && String(left.commit || '').toLowerCase() === String(right.commit || '').toLowerCase()
@@ -221,7 +243,10 @@ export function qualifyReductionGitSourceBinding(source, locator, record) {
 
 export function locatorForRecord(record = {}, supplied = []) {
   const wanted = new Set([normalizePath(record.path), path.basename(normalizePath(record.path))].filter(Boolean));
-  const explicit = supplied.find((item) => wanted.has(normalizePath(item.path || item.candidatePath || item.target || '')) || wanted.has(path.basename(normalizePath(item.path || item.candidatePath || item.target || ''))));
+  const exactCarriers=supplied.filter(item=>item.provider==='handoff-carrier'&&(record.path===item.path||record.path===`${item.workspace}/${item.path}`));
+  if(exactCarriers.length>1)return unqualifiedLocator('carrier-locator-ambiguous');
+  if(exactCarriers.length===1)return locatorFromValue(exactCarriers[0]);
+  const explicit = supplied.find((item) => item.provider!=='handoff-carrier'&&(wanted.has(normalizePath(item.path || item.candidatePath || item.target || '')) || wanted.has(path.basename(normalizePath(item.path || item.candidatePath || item.target || '')))));
   if (explicit) return locatorFromValue(explicit);
   const source = record.source || {};
   if (source.repository && /^[0-9a-f]{40}$/i.test(String(source.commit || source.ref || '')) && source.path) {
@@ -243,6 +268,7 @@ export function locatorForRecord(record = {}, supplied = []) {
 
 export function locatorMatchesRecord(locator = {}, record = {}) {
   if (!locator?.qualified || !record) return false;
+  if(locator.provider==='handoff-carrier')return record.path===locator.path||record.path===`${locator.workspace}/${locator.path}`;
   const recordPath = normalizePath(record.path || '');
   return Boolean(recordPath === normalizePath(locator.path) || recordPath.endsWith(`/${normalizePath(locator.path)}`) || path.basename(recordPath) === path.basename(normalizePath(locator.path)));
 }

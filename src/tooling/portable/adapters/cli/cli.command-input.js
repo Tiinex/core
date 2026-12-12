@@ -1,6 +1,7 @@
 import { markPortableBootstrapCanonicalSource } from '../../providers/schema.bootstrap.provenance.js';
 import { projectPortableSchemaRegistryMaterial } from '../../schema/registry.material.js';
 import { readFile } from 'node:fs/promises';
+import { sha256Hex } from '../../../../export/package.bytes.js';
 import path from 'node:path';
 import { loadNodePortableInput } from '../../input/node.input.js';
 import { normalizePortableInput } from '../../input/portable.input.js';
@@ -113,7 +114,10 @@ export async function commandInput(parsed, runtime = {}) {
   if (parsed.command === 'project-grounding-readiness') {
     const packagePath = String(flags.package || parsed.positionals[0] || flags.input || '').trim();
     if (!packagePath) throw new Error('portable.cli.ground.input.required');
+    const copying = Boolean(flags.continue || flags['materialize-workspace'] || flags['workspace-output']);
+    const packageSourceSha256 = copying ? sha256Hex(await readFile(packagePath)) : '';
     const material = await loadCliExplicitMaterial([packagePath], parsed.command, flags, { maxFiles: flags['max-files'], maxTextBytes: flags['max-text-bytes'] });
+    if (copying && sha256Hex(await readFile(packagePath)) !== packageSourceSha256) throw Error('portable.cli.ground.carrier-bytes-changed');
     const { host, recoveryAcceptance } = await groundInput(flags, await readOptionalJson(flags.host || flags.tools));
     return {
       input: {
@@ -121,6 +125,7 @@ export async function commandInput(parsed, runtime = {}) {
         bundle: material,
         route: flags.route || '',
         packageSourcePath: packagePath,
+        packageSourceSha256,
         includeLegacyTopics: Boolean(flags['include-legacy-topics']),
         includeRequiredContext: flags['include-required-context'] || '',
         holderBinding: { roleLabel: flags['holder-role'] || '', holderId: flags['holder-id'] || '', assignmentMode: flags['holder-assignment-mode'] || '', sourceLocator: holderBindingCliSource(flags) },

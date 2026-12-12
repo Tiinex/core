@@ -4,9 +4,8 @@ import { stableFingerprintBytes, sha256Hex, utf8Bytes } from '../../../../export
 import { cleanRelative, projectPortableAssetRelocation } from '../../lineage/asset.relocation.projection.js';
 import { projectAssetReferenceRebind } from '../../lineage/asset.reference-rebind.js';
 
-const IGNORED = new Set(['.git','.tiinex','node_modules']);
+import { LOCAL_REFERENCE_EXCLUDED_TREES as IGNORED, LOCAL_REFERENCE_MAX_TEXT_BYTES as MAX_TEXT_BYTES } from './workspace.referenceInventory.js';
 const TEXT_EXT = new Set(['.md','.txt','.json','.jsonc','.js','.mjs','.cjs','.ts','.tsx','.jsx','.html','.htm','.css','.scss','.yaml','.yml','.xml','.svg','.toml','.sh','.ps1']);
-const MAX_TEXT_BYTES = 8 * 1024 * 1024;
 
 /** Local-node inspection, not source/semantic authority: non-text references
  * cannot be inferred. The caller must explicitly accept this format boundary. */
@@ -95,6 +94,10 @@ export async function inspectPortableAssetRelocationWorkspace(input={}) {
  * A real non-Markdown edge remains fail-closed until a format-specific rebind
  * can prove it safe. */
 export function hasResolvableNonMarkdownReference(content,sourcePath,assetPath) {
+  return projectResolvableNonMarkdownReferences(content,sourcePath).has(assetPath);
+}
+export function projectResolvableNonMarkdownReferences(content,sourcePath) {
+  const targets=new Set();
   const sourceDir=path.posix.dirname(sourcePath);
   const literals=/(?:["'`])((?:\\.|[^"'`\r\n]){1,1024})(?:["'`])/g;
   for (const match of String(content).matchAll(literals)) {
@@ -102,9 +105,8 @@ export function hasResolvableNonMarkdownReference(content,sourcePath,assetPath) 
     if(!token || token.includes('\\') || /[{}<>]/.test(token) || /^[a-z][a-z0-9+.-]*:/i.test(token))continue;
     token=token.replace(/[?#].*$/,'');
     try {token=decodeURIComponent(token);} catch {continue;}
-    if(token===assetPath || token.replace(/^\/+/,'')===assetPath)return true;
-    if(token.startsWith('/'))continue;
-    if(path.posix.normalize(path.posix.join(sourceDir,token))===assetPath)return true;
+    targets.add(token.replace(/^\/+/,'') );
+    if(!token.startsWith('/'))targets.add(path.posix.normalize(path.posix.join(sourceDir,token)));
   }
-  return false;
+  return targets;
 }

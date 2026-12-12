@@ -49,6 +49,9 @@ test('exact carrier output path is idempotent for byte-identical duplicate trans
     const after = await readFile(target);
     assert.equal(first.writeReceipt.status, 'written');
     assert.equal(second.writeReceipt.status, 'already-present-identical');
+    const {createHash}=await import('node:crypto');
+    assert.equal(first.writeReceipt.sha256,createHash('sha256').update(await readFile(target)).digest('hex'));
+    assert.equal(second.writeReceipt.sha256,first.writeReceipt.sha256);
     assert.deepEqual(after, before);
     assert.equal(second.writeReceipt.boundary.exactPathOverwrite, false);
     assert.equal(second.writeReceipt.boundary.idempotentExistingBytes, true);

@@ -13,6 +13,8 @@ test('024 early first-content gate present in bootstrap-only and pointerless Sta
     assert.match(start,/no placeholder Topic/);
     assert.match(start,/not an automatic host event hook/);
     assert.match(start,/verify and deliver a pointerless carrier/);
+    assert.match(start,/a checkpoint is not a request for new operator intent/);
+    assert.match(start,/If not already established by qualified operation evidence/);
   }
   assert.doesNotMatch(render('handoff'),/per-turn assistant decision rule/);
 });

@@ -22,9 +22,57 @@ undocumented internal paths.
 
 Use `catalog --brief --json --query <term>` for discovery and `schema-guide --schema <schema-id> --task create --brief` for a selected contract. The brief guide retains all operative fields, including inherited requirements and findings; use `--full` to recover the repeated full factory descriptor. `--compact` alone is formatting, not a reduced projection. Schema selection and semantic ownership remain caller decisions.
 
-For an existing unit, use its exact `author <workspace> --schema <schema-id> --path <existing-path> --body <body.md> --overwrite --preflight` rather than allocating another artifact merely to avoid maintenance. The receipt exposes bounded local Parent impact. If `revisionImpact.closureReview` is available, review the actual changed meaning and every listed descendant. Supply `--full` if the list is truncated. `--revision-review <review.json>` can bind exact individual rows, or an exact `planSha256` and groups of explicit `paths` sharing a genuinely reviewed `semanticDisposition`, `semanticAuthority`, and `reason`. Every listed descendant must be accounted for once; no wildcard or implicit approval. Re-run the same author invocation without `--preflight` only after the actual local review and authority are established. The existing journaled author transaction publishes the focus, qualified footer-only descendant replacements and continuation state together; stale scope, drift, existing unhealthy branches and unqualified replacement sets are rejected. Tooling does not prove that the caller's semantic decision is true or authorized. Re-inspect actual lineage before delivery; external and ordinary-reference semantic dependencies remain outside this bounded Parent projection. An ordinary overwrite without explicit review still never rewrites descendants. Existing creation time is preserved by default; no existing path is renamed to improve its slug.
+For a body-only revision of an existing qualified local trace, use `author <workspace> --path <existing-path> --body <body.md> --overwrite --preflight`. Omitting `--schema` on this exact overwrite path retains the declared schema, metadata, Parent witness and the separate working continuation. The selected runtime schema must match; it is not an implicit migration. After reviewing actual meaning, use `revisionContinuation.apply` (bound exact before/after hashes), or fill the deliberately incomplete `reviewTemplate` and use `revisionContinuation.applyReviewed` when a loaded Parent closure is affected. Unresolved local scope, stale input, or unreviewed descendants block the short apply. For intentional metadata, Parent or schema changes use the explicit `--schema` authoring path. The receipt exposes bounded local Parent impact. If `revisionImpact.closureReview` is available, review the actual changed meaning and every listed descendant. Supply `--full` if the list is truncated. `--revision-review <review.json>` can bind exact individual rows, or an exact `planSha256` and groups of explicit `paths` sharing a genuinely reviewed `semanticDisposition`, `semanticAuthority`, and `reason`. Every listed descendant must be accounted for once; no wildcard or implicit approval. Re-run the same author invocation without `--preflight` only after the actual local review and authority are established. The existing journaled author transaction publishes the focus and qualified footer-only descendant replacements together (and continuation state for ordinary authoring; the short body revision preserves it); stale scope, drift, existing unhealthy branches and unqualified replacement sets are rejected. Tooling does not prove that the caller's semantic decision is true or authorized. Re-inspect actual lineage before delivery; external and ordinary-reference semantic dependencies remain outside this bounded Parent projection. An ordinary overwrite without explicit review still never rewrites descendants. Existing creation time is preserved by default; no existing path is renamed to improve its slug.
 
 Where an independently useful asset and its semantic artifact belong together, a convenient optional convention is to choose a collision-free dimension, place the intended assets first (for example `001-3-measurement.json` and `001-3-image-1.png`), then qualify and author `001-3-observation.trace.md` with relative references. The artifact supplies the meaning and scope of the assets. The filename prefix does not establish Parent or authority. Keep acquisition copies and unnecessary redundant material outside the intended deliverable. This is not a universal placement or schema rule.
+
+### Value-preserving local maintenance
+
+When an existing owner already retains the intended value, prefer a smaller
+representation to another artifact or a redundant archival receipt. Use
+`maintain <workspace> --remove <redundant-trace> --keep <retained-trace> --preflight`
+(or `--reason <why-no-intended-value-is-lost>` when no owner needs to retain it).
+Follow the exact projected apply, or use explicit `--apply` to qualify and apply
+the current requested change in one operation. For combined body revisions,
+Parent decisions, reviewed unchanged descendants and removals, see `maintain
+--help` for the transient change-set form. No mandatory new artifact, status
+change or Git operation. Actual intended loss of valuable historical detail is
+a separate Reduction decision; consolidation preserving value is not that loss.
+The local overlay checks supported text, qualified traces, actual Parent closure,
+known references and the working continuation before the recoverable commit.
+It does not prove semantic equivalence, dynamic/binary dependencies, external
+Workspace currentness or complete delivery readiness. The actor owns the
+meaning; a removed working frontier is cleared unless explicitly replaced.
+Existing immutable external references are not rewritten. If interrupted, use
+the existing `recover-lineage-maintenance --workspace-id common-author
+--workspace-root <workspace>` recovery route before authoring or manufacture.
+
+### Retire valuable but obsolete work context
+
+For a real Reduction, use `reduction-preflight <workspace> --retire-lineage
+<finished-root> --recovery-carrier <exact-source.zip> --workspace-id <id>`
+(or `--candidates` for an explicit subset). The read-only plan projects exact
+source member identities and historical Parent spans, not a completion decision.
+Use the projected authoring route to retain meaningful Carry-Forward State,
+Loss And Uncertainty and Validation; complete actual currentness/disposition
+review and surviving Parent/reference choices in the transient request. Then
+use projected `maintain` preflight/apply with the qualified Reduction and source
+carrier. For a Reduction of earlier Reductions, repeat `--recovery-carrier` for
+each required exact historical carrier; the actual pre-delete checkpoint is
+qualified from the declared removed members and local preimages, not argument order. A whole independent root requires an explicit qualified surviving
+representation, not an invented historical Parent. The same transaction removes
+the selected material and clears or updates the working hint. Keep the exact
+source carriers outside the mutable Workspace. `reduction-preflight <workspace>
+--reduction <retained-trace> --view retained` consumes the local carry-forward
+and loss without loading historical bytes; it identifies direct recovery dependencies
+without certifying them or claiming all transitive sources have been discovered. `reduction-preflight <workspace>
+--reduction <retained-trace> --recovery-carrier <exact-source.zip> --workspace-id
+<id>` projects active context and exact historical member reads after apply.
+The local mode binds a single exact pre-delete checkpoint and independently
+verified historical snapshots of that Workspace. Repeat the carrier option for
+nested historical sources. Existing adapter-neutral Git proof qualification is
+not a Git-backed apply. Neither
+status, mere source syntax nor a declared loss establishes deletion authority.
 
 ## Companion resources
 

@@ -149,7 +149,7 @@ function projectFrontier(topology = {}, blockers = [], currentWorkAuthority = nu
     rationale = 'exact selected Handoff Controlling Artifact declaration(s) resolve to exact-qualified nonterminal Task current work; nearest Task ancestry is context-only when different';
   } else if (selection?.state === 'selected-handoff-bounded-work') {
     state = 'selected-handoff-bounded-work';
-    rationale = 'exact selected Handoff explicitly controls current bounded work through qualified non-Task artifacts; no Task is promoted merely from nearest ancestry';
+    rationale = selection.mode === 'selected-handoff-self-defined-work' ? 'exact selected independent Handoff defines bounded work through explicit transfer declarations; no Task is inferred' : 'exact selected Handoff explicitly controls current bounded work through qualified non-Task artifacts; no Task is promoted merely from nearest ancestry';
   } else if (selection?.state === 'selected-handoff-current-work-unresolved') {
     state = 'unresolved';
     rationale = 'selected Handoff declares explicit Controlling Artifact current-work authority, but one or more control targets are unresolved/ambiguous/unqualified; nearest Task ancestry cannot substitute';

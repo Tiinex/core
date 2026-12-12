@@ -12,13 +12,18 @@ import { sealC14nV2Self } from '../src/integrity/integrity.c14nV2.js';
 
 const runtime = {commandInvocation:{executable:process.execPath,entrypoint:'/runtime/tools/tiinex-portable.mjs'}};
 const row = {sourceId:'@example/content',artifactPath:'.topics/.processes/root.trace.md',title:'Example process',summary:'Bounded role guidance',sha256:'example'};
-const catalog = {schema:'tiinex.portable.reusable-content-catalog.v1',status:'ready',entries:{status:'ready',entries:[{sourceId:row.sourceId,artifactPath:'.topics/.entries/purpose.trace.md',canonicalIdentifier:'example.entry.v1',entryKind:'purpose',label:'Example entry',summary:'Cultivate roles',readQualified:true}]},processes:{status:'ready',processes:[{...row,schemaId:'tiinex.process.v1'},{...row,artifactPath:'.topics/.processes/step.trace.md',title:'Role step',schemaId:'tiinex.transition.definition.v1'}]},scaffolds:{status:'ready',scaffolds:[{...row,handle:'example.workspace-role.v1',name:'Role scaffold',purpose:'Role root',targetKind:'workspace-root',readQualified:true,parsed:{irrelevant:'not projected'}}]},schemas:{state:'ready',total:111,matching:1,entries:[{schemaId:'tiinex.party.role.v1'}]},documentation:{entries:[]}};
+const catalog = {schema:'tiinex.portable.reusable-content-catalog.v1',status:'ready',entries:{status:'ready',entries:[{sourceId:row.sourceId,artifactPath:'.topics/.entries/purpose.trace.md',canonicalIdentifier:'example.entry.v1',entryKind:'purpose',label:'Example entry',summary:'Cultivate roles',readQualified:true},{sourceId:row.sourceId,artifactPath:'.topics/.entries/target.trace.md',canonicalIdentifier:'example.target.v1',entryKind:'target',label:'Example host',summary:'Host constraints',readQualified:true}]},processes:{status:'ready',processes:[{...row,schemaId:'tiinex.process.v1'},{...row,artifactPath:'.topics/.processes/step.trace.md',title:'Role step',schemaId:'tiinex.transition.definition.v1'}]},scaffolds:{status:'ready',scaffolds:[{...row,handle:'example.workspace-role.v1',name:'Role scaffold',purpose:'Role root',targetKind:'workspace-root',readQualified:true,parsed:{irrelevant:'not projected'}}]},schemas:{state:'ready',total:111,matching:1,entries:[{schemaId:'tiinex.party.role.v1'}]},documentation:{entries:[]}};
 
 test('brief navigation keeps typed roots distinct, exact source coordinates and unavailable schema/Entry state visible', () => {
   const original=JSON.stringify(catalog);
   const brief=projectBriefCatalog(catalog,runtime);
   assert.equal(brief.status,'ready');
   assert.equal(brief.processes.roots,1);
+  assert.equal(brief.entries.total,2);
+  assert.deepEqual(brief.entries.kinds,{purpose:1,target:1,other:0});
+  assert.equal(brief.methodSelection.targetKind,'target');
+  assert.equal(brief.methodSelection.purposeKind,'purpose');
+  assert.match(brief.methodSelection.boundary,/Explicit and independently discovered choices use the same qualified guidance/);
   assert.equal(brief.processes.total,2);
   assert.equal(brief.processes.processes[0].schemaId,'tiinex.process.v1');
   assert.equal(brief.processes.relatedMatches.length,0);
@@ -28,6 +33,9 @@ test('brief navigation keeps typed roots distinct, exact source coordinates and 
   assert.equal(brief.schemas.entries.length,0);
   assert.deepEqual(brief.navigation.readExact.invocation.args.slice(1),['read-content','--source','<source-id>','--path','<artifact-or-source-path>']);
   const role=projectBriefCatalog(catalog,runtime,'role');
+  assert.equal(role.entries.entries.length,1);
+  assert.equal(role.entries.total,2);
+  assert.deepEqual(role.entries.kinds,brief.entries.kinds);
   assert.equal(role.processes.relatedMatches[0].schemaId,'tiinex.transition.definition.v1');
   assert.equal(role.schemas.entries[0].schemaId,'tiinex.party.role.v1');
   assert.equal(projectBriefCatalog({...catalog,entries:{status:'blocked',reasonCode:'entry-contract-unavailable'}},runtime).entries.reasonCode,'entry-contract-unavailable');

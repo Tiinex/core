@@ -1,3 +1,4 @@
+import { projectWorkspaceSnapshotContinuity } from '../../handoff/workspaceSnapshotContinuity.js';
 import { sha256Hex } from '../../../../export/package.bytes.js';
 import { access, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -548,8 +549,9 @@ export function summarizeHandoffManufactureCliOutput(result = {}, writeReceipt =
         boundary: 'This is a mechanical comparison of complete qualified Workspace snapshots by ID and archive SHA against the explicit carrier parent. Missing does not prove relevance; matching an ID does not prove semantic sufficiency, and an independent --new-root has no predecessor relation to compare. Review relevance before excluding a received Workspace.'
       }),
       predecessorMemberReview: projectPredecessorMemberReview(predecessorSnapshots, emittedSnapshots),
+      workspaceContinuity: projectWorkspaceSnapshotContinuity(result.inspection),
       trigger: 'before-declaring-a-checkpoint-content-complete-or-delivering-for-independent-continuation',
-      check: 'From the position of a fresh recipient with only this ZIP, list the exact source Workspace snapshots and ordinary files needed to reproduce or verify the newly recorded work. Compare each dependency with the snapshots actually carried; include missing qualified source Workspaces explicitly or disclose the missing dependency before claiming complete continuity.',
+      check: 'Assess the actual source Workspaces and ordinary files needed for the intended recovery scope using only this ZIP as the receiver material. Compare with carried snapshots; include required qualified missing material or disclose the affected limit. Distinguish local lineage findings from unresolved external recovery. This is a local assessment, not an additional independent recipient test or operator decision. A verified intermediate recovery point does not end feasible delegated work; an unfinished scope may be checkpointed without claiming final readiness.',
       manufactureOptions: 'For a pointerless Workspace carrier, use --package-parent-workspaces <id,...|all> to explicitly reuse complete qualified parent snapshots, or supply additional exact Workspace roots/targets via --workspace-roots. --package-parent establishes intended carrier lineage, not automatic source inclusion. Keep original snapshots immutable. Bounded parent representations cannot be promoted to complete snapshots.',
       boundary: 'Preflight, package inspection and roundtrip establish the packaged representation, not completeness against undeclared external dependencies. Do not infer missing dependencies or copy all parent Workspaces indiscriminately; user-approved scope, confidentiality, ownership and actual work relevance govern inclusion.'
     }),
@@ -647,6 +649,7 @@ async function writeExactTransportBytes(target, bytesValue, metadata = {}) {
       status: 'written',
       path: target,
       bytes: bytes.byteLength,
+      sha256: sha256Hex(bytes),
       ...(metadata.packageId ? { packageId: String(metadata.packageId) } : {}),
       ...(metadata.authority !== undefined ? { authority: metadata.authority } : {}),
       ...(metadata.normalEmission !== undefined ? { normalEmission: metadata.normalEmission } : {}),
@@ -662,6 +665,7 @@ async function writeExactTransportBytes(target, bytesValue, metadata = {}) {
       status: 'already-present-identical',
       path: target,
       bytes: bytes.byteLength,
+      sha256: sha256Hex(bytes),
       ...(metadata.packageId ? { packageId: String(metadata.packageId) } : {}),
       ...(metadata.authority !== undefined ? { authority: metadata.authority } : {}),
       ...(metadata.normalEmission !== undefined ? { normalEmission: metadata.normalEmission } : {}),

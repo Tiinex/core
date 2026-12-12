@@ -81,3 +81,18 @@ test('nearest Task compatibility fallback remains only when selected Handoff dec
   assert.equal(result.frontier[0].path,stale.path);
   assert.deepEqual(result.contextCandidates,[]);
 });
+
+
+test('only an exact qualified independent root with explicit complete transfers may define its own work', () => {
+  const base=authority([{id:'work',transferKind:'work',description:'Preserve the visible work.'}]);
+  const a={...base,status:'ready',selectedRoute:{...base.selectedRoute,state:'qualified'}};
+  const root=record('business/.topics/processes/gpt/grounding/current.trace.md','tiinex.handoff.v1');
+  const result=projectSelectedHandoffCurrentWork(a,[root],{});
+  assert.equal(result.state,'selected-handoff-bounded-work');
+  assert.equal(result.mode,'selected-handoff-self-defined-work');
+  assert.equal(result.actReady,true);
+  assert.equal(projectSelectedHandoffCurrentWork({...a,status:'degraded'},[root],{}).actReady,true);
+  for(const [authority,records] of [[{...a,status:'blocked'},[root]],[{...a,selectedRoute:{...a.selectedRoute,state:'unqualified'}},[root]],[a,[]],[a,[root,root]],[a,[{...root,trace:'parent.trace.md'}]],[a,[{...root,parentSchemaId:'tiinex.task.v1'}]],[{...a,handoff:{transfers:[{id:'work',transferKind:'work',description:''}]}},[root]],[{...a,handoff:{transfers:[{id:'work',transferKind:'work',description:'Bounded',controllingArtifactTarget:'missing.trace.md'}]}},[root]]]) {
+    assert.equal(projectSelectedHandoffCurrentWork(authority,records,{}).actReady,false);
+  }
+});

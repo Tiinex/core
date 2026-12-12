@@ -35,7 +35,14 @@ test('initialization binds concrete root, ID, target and actual runtime to next-
   assert.equal(x.authorPreflight.invocation.executable,runtime.commandInvocation.executable);
   assert.deepEqual(x.authorPreflight.invocation.args.slice(0,3),[runtime.commandInvocation.entrypoint,'author',f.root]);
   assert.ok(x.authorPreflight.invocation.args.includes('--preflight'));
-  assert.ok(!x.authorPreflight.invocation.args.includes('--no-parent'));
+  assert.ok(x.authorPreflight.invocation.args.includes('--no-parent'));
+  assert.ok(x.authorPreflight.invocation.args.includes('--directory'));
+  assert.ok(!x.authorPreflight.invocation.args.includes('--path'));
+  assert.ok(x.continueAuthoring.invocation.args.includes('--parent'));
+  assert.ok(!x.continueAuthoring.invocation.args.includes('--no-parent'));
+  assert.ok(!x.reviseExisting.invocation.args.includes('--schema'));
+  assert.ok(x.reviseExisting.invocation.args.includes('--overwrite'));
+  assert.ok(x.compareWorkSchemas.invocation.args.includes('tiinex.topic.v1,tiinex.task.v1'));
   assert.ok(x.checkpointIndependent.invocation.args.includes('--new-root'));
   assert.ok(x.checkpointContinue.invocation.args.includes('--package-parent-workspaces'));
   assert.ok(!x.checkpointContinue.invocation.args.includes('--new-root'));
@@ -53,7 +60,10 @@ test('carrier review independently compares exact member path and bytes; missing
   assert.equal(exact.carrier.receiverSourceCoverage,'exact-member-match');
   assert.equal(exact.carrier.memberSha256,exact.artifact.sha256);
   assert.equal(exact.workspace.qualification,'not-tested');
-  assert.equal(exact.status,'decision-required');
+  assert.equal(exact.status,'reviewed');
+  assert.equal(exact.decision.kind,'assess-remaining-source-and-use-scope');
+  assert.match(exact.decision.advice,/does not require a new operator decision or a separate recipient session/);
+  assert.match(exact.decision.receiverTest,/stronger optional evidence/);
   assert.equal(exact.decision.materialRisk,'exact-member-present-full-working-set-not-established');
   assert.equal('nextCarrierReview' in exact,false);
   assert.match(exact.decision.advice,/already verified/);
@@ -86,6 +96,7 @@ test('deliverable review distinguishes already verified, unresolved and ordinary
   assert.ok(local.nextCarrierReview.invocation.args.includes('<manufactured-carrier-path>'));
   const mismatch=await f.review({carrier:await f.carrier({member:'different'})});
   assert.equal(mismatch.carrier.receiverSourceCoverage,'member-byte-mismatch');
+  assert.equal(mismatch.status,'decision-required');
   assert.match(mismatch.decision.advice,/Resolve the specific inspection or member finding/);
   assert.ok(mismatch.nextCarrierReview);
   const absent=await f.review({carrier:await f.carrier({include:false})});

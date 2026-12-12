@@ -52,6 +52,7 @@ export async function materializeCarriedMember(input = {}) {
   const digest = data => createHash('sha256').update(data).digest('hex');
   if (bytes.length !== member.bytes || digest(bytes) !== member.sha256) return reject('member-integrity-mismatch');
   if (input.expectedSha256 !== undefined && String(input.expectedSha256) !== member.sha256) return reject('expected-member-sha256-mismatch');
+  if (input.expectedArchiveSha256 !== undefined && String(input.expectedArchiveSha256) !== workspace.archiveSha256) return reject('expected-archive-sha256-mismatch');
   // Stage and verify the bytes before publishing via an exclusive hard link.
   // link() never replaces an existing destination, including a symlink.
   // If the filesystem cannot support this safe publication, fail closed.
@@ -85,6 +86,11 @@ export async function discoverCarrierFrontier(input = {}) {
   const query = String(input.query || '').trim().toLowerCase();
   // Optional exact-member guards bind a subsequent focus to a previously
   // observed search source. Do not silently ignore them on another view.
+  const rangedRead = input.readOffset !== undefined || input.readBytes !== undefined;
+  if (rangedRead && (view !== 'focus' || input.readContent !== true || input.readOffset === undefined)) return blocked('read-range-requires-focus-read', 'Use --view focus --focus <workspace/path> --read-content --read-offset <byte-offset> [--read-bytes <4..65536>].');
+  const readOffset = rangedRead ? Number(input.readOffset) : 0;
+  const readBytes = input.readBytes === undefined ? MAX_READ_BYTES : Number(input.readBytes);
+  if (rangedRead && (!/^\d+$/.test(String(input.readOffset)) || !Number.isSafeInteger(readOffset) || readOffset < 0 || !/^\d+$/.test(String(readBytes)) || (input.readBytes !== undefined && !/^\d+$/.test(String(input.readBytes))) || !Number.isSafeInteger(readBytes) || readBytes < 4 || readBytes > MAX_READ_BYTES)) return blocked('read-range-invalid', 'Offsets are zero-based nonnegative byte integers; requested range is 4..65536 bytes.');
   const expectedMember = input.expectedSha256;
   const expectedArchive = input.expectedArchiveSha256;
   if (expectedMember !== undefined || expectedArchive !== undefined) {
@@ -328,16 +334,39 @@ export async function discoverCarrierFrontier(input = {}) {
     const member = ordinaryMember || exactCarriedMember(inspection.workspaceByteProvider, focus, workspaceFilter);
     if (!member) return blocked('read-content-member-unavailable');
     const bytes = Buffer.from(member.data);
-    if (bytes.length > MAX_READ_BYTES) return blocked('read-content-too-large', `Exact member is ${bytes.length} bytes; read-content maximum is ${MAX_READ_BYTES} bytes. No truncated text is returned.`);
-    const content = bytes.toString('utf8');
-    if (!Buffer.from(content, 'utf8').equals(bytes) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(content)) {
-      return blocked('read-content-not-lossless-text', 'Exact member is not lossless UTF-8 text without binary control characters. No replacement or partial text is returned.');
-    }
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     if (bytes.length !== member.bytes || sha256 !== member.sha256) return blocked('read-content-member-integrity-mismatch');
+    const archiveSha256 = inspection.workspaces.find(w => w.workspaceId === member.workspaceId)?.archiveSha256;
+    const exactMember = { carrier: resolve(carrier), focusArg: focus, workspaceId: member.workspaceId, archiveSha256, sha256, byteLength: bytes.length };
+    const content = bytes.toString('utf8');
+    const losslessText = Buffer.from(content, 'utf8').equals(bytes) && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(content);
+    if (!rangedRead && bytes.length > MAX_READ_BYTES) {
+      const headingNavigation = losslessText && /\.md$/i.test(focus) ? projectBoundedMarkdownHeadings(content) : null;
+      return { ...blocked('read-content-too-large', `Exact member is ${bytes.length} bytes; read-content maximum is ${MAX_READ_BYTES} bytes. No truncated text is returned.`), exactMember, losslessText, ...(headingNavigation ? { headingNavigation } : {}) };
+    }
+    if (!losslessText) {
+      return { ...blocked('read-content-not-lossless-text', 'Exact member is not lossless UTF-8 text without binary control characters. No replacement or partial text is returned.'), exactMember };
+    }
+    let range = null;
+    let returnedContent = content;
+    if (rangedRead) {
+      if (readOffset > bytes.length || (readOffset === bytes.length && bytes.length !== 0)) return blocked('read-offset-out-of-bounds');
+      // Never move the requested start. End may move back by at most three
+      // bytes to preserve a complete UTF-8 code point. The returned range
+      // records the exact interval, not a silently truncated full read.
+      if ((bytes[readOffset] & 0xc0) === 0x80) return blocked('read-offset-not-utf8-boundary');
+      let end = Math.min(bytes.length, readOffset + readBytes);
+      while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
+      const page = bytes.subarray(readOffset, end);
+      returnedContent = page.toString('utf8');
+      range = { startByte: readOffset, endByteExclusive: end, byteLength: page.length,
+        sha256: createHash('sha256').update(page).digest('hex'), requestedBytes: readBytes,
+        nextOffset: end < bytes.length ? end : null, complete: readOffset === 0 && end === bytes.length };
+    }
     sourceRead = {
       focusArg: focus, byteLength: bytes.length, sha256,
-      content, contentBasis: 'exact-carried-workspace-member-in-qualified-package',
+      content: returnedContent, contentBasis: rangedRead ? 'exact-carried-workspace-member-byte-range' : 'exact-carried-workspace-member-in-qualified-package',
+      ...(range ? { range, archiveSha256 } : {}),
       ...(ordinaryMember ? {
         materialKind: 'ordinary-workspace-member',
         workspaceId: member.workspaceId, workspaceRelativePath: member.workspaceRelativePath,
@@ -520,7 +549,7 @@ function projectCarriedArtifactSearch({ carrier, parsed, projection, inspection,
     return node && (!workspaceFilter || path.startsWith(`${workspaceFilter}/`)) &&
       (scope === 'all' || path.includes('/.topics/')) && (!kindFilter || artifactKind(node.schemaId) === kindFilter);
   });
-  const fingerprint = createHash('sha256').update(JSON.stringify({ version: 1, view: 'search', scope, workspaceFilter, kindFilter, query,
+  const fingerprint = createHash('sha256').update(JSON.stringify({ version: 2, view: 'search', scope, workspaceFilter, kindFilter, query,
     snapshots: inspection.workspaces.map(w => [w.workspaceId,w.archiveSha256]).sort((a,b) => a[0].localeCompare(b[0])) })).digest('hex');
   const requestedCursor = String(cursor || '').trim();
   const state = requestedCursor ? decodeFrontierCursor(requestedCursor) : {offset: 0, fingerprint};
@@ -534,7 +563,8 @@ function projectCarriedArtifactSearch({ carrier, parsed, projection, inspection,
     return {workspaceId: member.workspaceId, path: member.workspaceRelativePath, focusArg: match.path,
       schemaId: node.schemaId, title: String(match.title || '').slice(0,200), summary: String(match.summary || '').slice(0,280),
       artifactKind: artifactKind(node.schemaId), topology: node.topology.role, currentness: node.currentness.state,
-      sha256: member.sha256, bytes: member.bytes, lexicalScore: match.score};
+      sha256: member.sha256, bytes: member.bytes, lexicalScore: match.score,
+      ...(match.snippet ? {matchExcerpt:match.snippet, matchField:match.snippetField} : {})};
   });
   if (candidates.some(x => !x)) return blocked('search-member-binding-unqualified', 'One or more search results have no exact qualified carried member.');
   const mismatches = (projection.findings || []).filter(f => f.code === 'lineage.parent.integrityMismatch');
@@ -550,7 +580,7 @@ function projectCarriedArtifactSearch({ carrier, parsed, projection, inspection,
     sourceBinding: { carrier: resolve(carrier), workspaces: inspection.workspaces.filter(w => !workspaceFilter || w.workspaceId === workspaceFilter).map(w => ({workspaceId:w.workspaceId, archiveSha256:w.archiveSha256})), boundary:'Exact qualified snapshot identities for this separate source. Use both the member and selected Workspace archive digest on subsequent focus reads.' },
     candidates, integrityFindings: [...mismatches, ...materialErrors.filter(f => !mismatches.includes(f))].slice(0,10),
     boundaries:{carrier:'Verified carried Workspace byte bindings only; not outer transport, ordinary members, external sources or currentness.',
-      source:'Read-only shared search-lineage lexical matching over title, summary, path and markdown; candidate titles/summaries are bounded navigation metadata, not evidence excerpts.',
+      source:'Read-only shared search-lineage lexical matching over title, summary, path and semantic body; standalone numeric ranges search knowledge fields, not path metadata. Match excerpts are bounded navigation hints from a matching field, not evidence of applicability.',
       semantics:'No semantic interpretation, applicability, authority, acceptance, or inference of absence from unmatched words.',
       exactRead:'Use --view focus --focus <candidate.focusArg> --read-content for exact readable source and selected relation context, or materialize-carried-member for an explicit new local copy.'}};
 }
@@ -580,6 +610,32 @@ function projectOrdinaryMembers({ ordinaryMembers, workspaceCounts, scope, works
 
 // Require a literal Workspace/member coordinate, not a path alias, a
 // basename, a normalization guess, a host file or an external reference.
+// Lexical aid for selecting a relevant exact range, not a document outline
+// guarantee or an assessment of which historical section is operative.
+function projectBoundedMarkdownHeadings(content) {
+  const first = [], last = [];
+  let offset = 0, total = 0, fence = null;
+  for (const match of content.matchAll(/[^\n]*\n|[^\n]+$/g)) {
+    const line = match[0].replace(/\r?\n$/, '');
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+    } else if (!fence) {
+      const heading = /^ {0,3}(#{1,6})[ \t]+(.+)$/.exec(line);
+      if (heading) {
+        const title = heading[2].trim();
+        const entry = { level: heading[1].length, title: Array.from(title).slice(0,160).join(''), titleTruncated: Array.from(title).length > 160, startByte: offset };
+        total++;
+        if (first.length < 12) first.push(entry);
+        else { last.push(entry); if (last.length > 12) last.shift(); }
+      }
+    }
+    offset += Buffer.byteLength(match[0], 'utf8');
+  }
+  return total ? { kind: 'bounded-lexical-atx-headings', total, omitted: total - first.length - last.length, headings: [...first,...last], boundary: 'First and last lexical Markdown headings only; select a relevant byte offset. Not complete outline, section coverage, currentness or semantic authority.' } : null;
+}
+
 function exactCarriedMember(provider, focus, workspaceFilter) {
   const separator = focus.indexOf('/');
   if (separator <= 0) return null;

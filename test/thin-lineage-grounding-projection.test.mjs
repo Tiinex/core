@@ -1384,7 +1384,7 @@ test('common handoff projection emits exact adjacent routing text for the canoni
     verification: { preflight: 'qualified', packageInspection: 'valid', roundtrip: 'passed' },
     planSummary: { status: 'ready', requiredClosureReady: true, semanticHandoffStatus: 'unknown', required: [], reference: [], workspaces: [] },
     carrierProjection: { status: 'ready', mode: 'handoff', lineage: { prefix: 'minimal-coldstart', dimension: '002-1' }, routes: [{ id: 'r', state: 'qualified', workspaceId: 'minimal-coldstart', workspaceRelativePath: '.topics/handoffs/return.trace.md', from: 'Anchor', to: 'Sigma' }] },
-    primaryOutput: { status: 'written', path: '/tmp/minimal-coldstart-002-1-anchor-to-sigma.handoff-package.zip', projectedFilename: 'minimal-coldstart-002-1-anchor-to-sigma.handoff-package.zip' },
+    primaryOutput: { status: 'written', path: '/tmp/minimal-coldstart-002-1-anchor-to-sigma.handoff-package.zip', projectedFilename: 'minimal-coldstart-002-1-anchor-to-sigma.handoff-package.zip', bytes: 42, sha256: 'a'.repeat(64) },
     humanOutput: { normalInlineRouting: { routeId: 'r', continueFrom: '002-1-3-1-1-1-1-1-handoff-pointer.trace.md' }, presentation: { kind: 'handoff-package-v1' }, normalEmissionBoundary: { allowed: ['package-file','exact-adjacent-routing-text'], forbidden: ['manually-constructed-package'], canonicalFilePayloadCount: 1, workspaceArtifactsAsLooseTransportFiles: false, semanticWorkSummaryProse: false, helperArtifacts: false, manuallyReconstructedRouting: false, duplicateNormalFileChoices: false } },
     findings: [], findingSummary: { counts: { error: 0, warning: 0 } }
   }, { command: 'manufacture-handoff-package', surfaceCommand: 'handoff', flags: {}, positionals: ['/tmp/workspace'] });
@@ -1414,7 +1414,7 @@ test('common handoff projection blocks human delivery when physical roundtrip is
     verification: { preflight: 'qualified', packageInspection: 'valid', roundtrip: 'not-run' },
     planSummary: { status: 'ready', requiredClosureReady: true, semanticHandoffStatus: 'unknown', required: [], reference: [], workspaces: [] },
     carrierProjection: { status: 'ready', mode: 'handoff', lineage: { prefix: 'minimal-coldstart', dimension: '002-1' }, routes: [{ id: 'r', state: 'qualified', workspaceId: 'minimal-coldstart', workspaceRelativePath: '.topics/handoffs/return.trace.md', from: 'Anchor', to: 'Sigma' }] },
-    primaryOutput: { status: 'written', path: '/tmp/minimal-coldstart-002-1-anchor-to-sigma.handoff-package.zip', projectedFilename: 'minimal-coldstart-002-1-anchor-to-sigma.handoff-package.zip' },
+    primaryOutput: { status: 'written', path: '/tmp/minimal-coldstart-002-1-anchor-to-sigma.handoff-package.zip', projectedFilename: 'minimal-coldstart-002-1-anchor-to-sigma.handoff-package.zip', bytes: 42, sha256: 'a'.repeat(64) },
     humanOutput: { normalInlineRouting: { routeId: 'r', continueFrom: '002-1-3-1-1-1-1-1-handoff-pointer.trace.md' }, presentation: { kind: 'handoff-package-v1' }, normalEmissionBoundary: { allowed: ['package-file','exact-adjacent-routing-text'], forbidden: ['manually-constructed-package'], canonicalFilePayloadCount: 1, workspaceArtifactsAsLooseTransportFiles: false, semanticWorkSummaryProse: false, helperArtifacts: false, manuallyReconstructedRouting: false, duplicateNormalFileChoices: false } },
     findings: [], findingSummary: { counts: { error: 0, warning: 0 } }
   }, { command: 'manufacture-handoff-package', surfaceCommand: 'handoff', flags: {}, positionals: ['/tmp/workspace'] });
@@ -1443,4 +1443,17 @@ test('ground CLI preserves an explicit canonical holder assignment mode without 
   assert.equal(input.holderBinding.roleLabel, 'Sigma');
   assert.equal(input.holderBinding.assignmentMode, 'explicit-participation');
   assert.equal(input.holderBinding.sourceLocator, 'cli:--holder-role,--holder-assignment-mode');
+});
+
+
+test('recipient continuation presents all requested qualified bodies with holder Role and Project before Task', () => {
+  const item = (name, sourceSchemaId, state = 'qualified') => ({name, sourceSchemaId, state, workspaceId:'work',innerPath:`.topics/${name}.trace.md`,contentProjected:state==='qualified',content:`# ${name}`});
+  const items = [item('task','tiinex.task.v1'),item('unresolved-role','tiinex.party.role.v1','missing'),item('other-role','tiinex.party.role.v1'),item('project','tiinex.project.v1'),item('anchor','tiinex.party.role.v1')];
+  const raw={status:'ready',authority:{holderBinding:{provenance:{roleArtifactPath:'work::.topics/anchor.trace.md'}}},coverage:{requiredContext:{declared:5,items,bodiesProjected:4,bodiesAvailable:4}}};
+  const projected=projectCommonCliDefaultOutput(raw,{command:'project-grounding-readiness',flags:{recipient:true,continue:'/tmp/new'}});
+  assert.deepEqual(projected.requiredContext.items.map(i=>i.name),['anchor','other-role','project','task','unresolved-role']);
+  assert.equal(projected.requiredContext.items.filter(i=>i.contentProjected).length,4);
+  assert.equal(projected.requiredContext.itemsOmitted,0);
+  assert.ok(Object.keys(projected).indexOf('requiredContext')<Object.keys(projected).indexOf('recipientContract'));
+  assert.equal(items[0].name,'task');
 });

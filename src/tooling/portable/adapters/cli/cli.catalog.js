@@ -21,6 +21,7 @@ export async function runCatalogCli(parsed = {}, runtime = {}) {
         basis: String(runtime?.runtimeInitialization?.discoveryBasis || 'runtime-selected-content-sources')
       })
     : bundled;
+  if (parsed?.flags?.view === 'entries') return projectEntrySelection(parsed, runtime, contentSources, discovery);
   const schemaRuntime = runtime?.runtimeInitialization?.schemaRuntime || null;
   const schemaQuery = String(parsed?.flags?.query || '').trim().toLowerCase();
   const schemaEntries = catalogSchemaEntries(schemaRuntime);
@@ -32,6 +33,7 @@ export async function runCatalogCli(parsed = {}, runtime = {}) {
   const processes = projectPortableProcessCatalog({ contentSources });
   const documentation = projectPortableDocumentationCatalog(contentSources);
   const scaffolds = projectPortableScaffoldCatalog({ contentSources });
+  const counts = reusableCatalogCounts({ entries, processes, documentation, scaffolds });
   const schemas = Object.freeze({
     state: schemaRuntime?.status || (contentSources.some((source) => (source.entries || []).some((entry) => entry.surface === '.schemas')) ? 'available-not-initialized' : 'not-present'),
     total: Number(schemaRuntime?.schemas?.total || 0),
@@ -62,10 +64,11 @@ export async function runCatalogCli(parsed = {}, runtime = {}) {
       files: source.entries?.length || 0,
       representationSha256: source.representationSha256 || ''
     }))),
-    entries,
-    processes,
-    documentation,
-    scaffolds,
+    entries: Object.freeze({ ...entries, ...counts.entries }),
+    processes: Object.freeze({ ...processes, ...counts.processes }),
+    documentation: Object.freeze({ ...documentation, ...counts.documentation }),
+    scaffolds: Object.freeze({ ...scaffolds, ...counts.scaffolds }),
+    methodSelection: METHOD_SELECTION_NAVIGATION,
     schemas,
     capabilities: Object.freeze({
       scaffoldCatalog: true,
@@ -75,6 +78,25 @@ export async function runCatalogCli(parsed = {}, runtime = {}) {
     boundary: 'Read-only projection of exact reusable content selected by this runtime, including bundled, installed, or explicitly supplied qualified content sources. Schema labels and summaries aid discovery but are not normative contracts; read schema-guide and qualified schema/companion material before authoring. Catalog presence does not create applicability, Entry occurrence, Role/work authority, target binding, acceptance, or mutation authority.'
   });
   return parsed?.flags?.brief === true ? projectBriefCatalog(result, runtime, schemaQuery) : result;
+}
+
+// A focused discovery view of the existing exact Entry catalog, not a second
+// selection or applicability resolver. No unrelated Process/schema scan.
+function projectEntrySelection(parsed, runtime, contentSources, discovery) {
+  const flags=parsed.flags || {};
+  const schema='tiinex.portable.reusable-content-catalog.v1';
+  const reject=(reason)=>({schema,projection:'entry-selection',status:'blocked',reason});
+  const allowed=new Set(['view','entry-kind','query','json','compact','brief','content-sources','content-roots']);
+  if (Object.keys(flags).some(k=>!allowed.has(k)) || (parsed.positionals||[]).length || (parsed.repeatedFlags||[]).length || ['json','compact','brief'].some(k=>flags[k]!==undefined&&flags[k]!==true)) return reject('entry-selection-arguments-invalid');
+  const kind=flags['entry-kind'] || 'all';
+  if (!['all','purpose','target'].includes(kind) || (flags.query!==undefined && typeof flags.query !== 'string')) return reject('entry-selection-selector-invalid');
+  const catalog=projectPortableEntryCatalog({contentSources});
+  const query=String(flags.query || '').trim().toLowerCase();
+  const all=catalog.entries || [];
+  const matches=all.filter(item=>(kind==='all'||item.entryKind===kind)&&(!query||[item.label,item.canonicalIdentifier,item.summary,item.artifactPath,item.target?.host,item.target?.provider,item.target?.handle].some(v=>String(v||'').toLowerCase().includes(query))));
+  return Object.freeze({schema,projection:'entry-selection',status: discovery?.status==='ready'&&catalog.status==='ready'?'ready':'blocked',kind,query,total:all.length,matching:matches.length,
+    entries:Object.freeze(matches.map(item=>Object.freeze({entryKind:item.entryKind,label:item.label,canonicalIdentifier:item.canonicalIdentifier,summary:item.summary,sourceId:item.sourceId,artifactPath:item.artifactPath,readQualified:item.readQualified,...(item.target?{target:Object.freeze({host:item.target.host,provider:item.target.provider,handle:item.target.handle,kind:item.target.kind})}:{})}))),
+    findings:catalog.findings || [],navigation:Object.freeze({readExact:projectPortableCliOperation(runtime,'read-content',['--source','<source-id>','--path','<artifact-path>'])}),boundary:'Qualified Entry candidates from the selected runtime only. Choose purpose by actual goal and context; Target by observed host, not recipient label. Read exact applicable methods and grounding material. No selection, applicability, occurrence or authority inferred.'});
 }
 
 function catalogSchemaEntries(schemaRuntime) {
@@ -117,12 +139,33 @@ function projectSchemaSelection(parsed, runtime, schemaRuntime, schemaEntries, s
     boundary:'Selected-runtime registry labels, summaries, declared parent IDs and schema source paths only. Explicit IDs are compared without ranking; a query is a bounded substring filter. Missing IDs do not establish global absence; no applicability, semantic choice, historical equivalence, authority or creation qualification is inferred. Read the actual selected creation contract before authoring.'};
 }
 
+// Counts describe the complete read-qualified catalog projection, not the
+// number displayed by a query/brief view, and never imply applicability.
+const METHOD_SELECTION_NAVIGATION = Object.freeze({
+  purposeKind: 'purpose',
+  targetKind: 'target',
+  boundary: 'Consider purpose (actual goal and qualified context) and Target (observed host) as separate, complementary method choices. Read exact applicable material for both before substantive work. Explicit and independently discovered choices use the same qualified guidance; preserve choice origin, unresolved material and authority boundaries. A catalog or count is not a selection or invocation.'
+});
+function reusableCatalogCounts(catalog = {}) {
+  const entries = catalog.entries?.entries || [];
+  const processes = catalog.processes?.processes || [];
+  const purpose = entries.filter(item => item.entryKind === 'purpose').length;
+  const target = entries.filter(item => item.entryKind === 'target').length;
+  return {
+    entries: { total: entries.length, kinds: Object.freeze({ purpose, target, other: entries.length - purpose - target }) },
+    processes: { total: processes.length, roots: processes.filter(item => item.schemaId === 'tiinex.process.v1').length },
+    documentation: { total: (catalog.documentation?.entries || []).length },
+    scaffolds: { total: (catalog.scaffolds?.scaffolds || []).length }
+  };
+}
+
 // Keep the full existing catalog contract available for integrations. The brief
 // view is a navigation projection, never a second resolver or a currentness oracle.
 export function projectBriefCatalog(catalog = {}, runtime = {}, query = '') {
   const q = String(query || '').trim().toLowerCase();
   const matches = (...values) => !q || values.some(value => String(value || '').toLowerCase().includes(q));
   const coord = item => Object.freeze({ sourceId: item.sourceId, artifactPath: item.artifactPath });
+  const counts = reusableCatalogCounts(catalog);
   const allEntries = catalog.entries?.entries || [];
   const allProcesses = catalog.processes?.processes || [];
   const roots = allProcesses.filter(item => item.schemaId === 'tiinex.process.v1');
@@ -136,11 +179,12 @@ export function projectBriefCatalog(catalog = {}, runtime = {}, query = '') {
     query: q,
     discovery: catalog.discovery,
     sources: catalog.sources,
-    entries: Object.freeze({ status: catalog.entries?.status, reasonCode: catalog.entries?.reasonCode || '', total: allEntries.length, entries: Object.freeze(allEntries.filter(item => matches(item.label, item.canonicalIdentifier, item.summary, item.artifactPath)).map(item => Object.freeze({ ...coord(item), canonicalIdentifier: item.canonicalIdentifier, entryKind: item.entryKind, schemaId: item.schemaId, label: item.label, summary: item.summary, readQualified: item.readQualified }))) }),
-    processes: Object.freeze({ status: catalog.processes?.status, total: allProcesses.length, roots: roots.length, processes: Object.freeze(roots.filter(item => matches(item.title, item.summary, item.artifactPath)).map(process)), relatedMatches: Object.freeze(q ? allProcesses.filter(item => item.schemaId !== 'tiinex.process.v1' && matches(item.title, item.summary, item.artifactPath)).map(process) : []), boundary: 'Root and matching position discovery only. Historical positions may coexist; read exact relevant sources and qualify lineage, invocation and applicability. Parent and path are not executable order.' }),
-    scaffolds: Object.freeze({ status: catalog.scaffolds?.status, total: allScaffolds.length, scaffolds: Object.freeze(allScaffolds.filter(item => matches(item.handle, item.name, item.purpose, item.artifactPath)).map(item => Object.freeze({ ...coord(item), handle: item.handle, name: item.name, purpose: item.purpose, targetKind: item.targetKind, sha256: item.sha256, readQualified: item.readQualified }))) }),
-    documentation: Object.freeze({ total: allDocs.length, entries: Object.freeze(q ? allDocs.filter(item => matches(item.title, item.sourcePath)).map(item => Object.freeze({ sourceId: item.sourceId, sourcePath: item.sourcePath, title: item.title, sha256: item.sha256 })) : []) }),
+    entries: Object.freeze({ status: catalog.entries?.status, reasonCode: catalog.entries?.reasonCode || '', ...counts.entries, entries: Object.freeze(allEntries.filter(item => matches(item.label, item.canonicalIdentifier, item.summary, item.artifactPath)).map(item => Object.freeze({ ...coord(item), canonicalIdentifier: item.canonicalIdentifier, entryKind: item.entryKind, schemaId: item.schemaId, label: item.label, summary: item.summary, readQualified: item.readQualified }))) }),
+    processes: Object.freeze({ status: catalog.processes?.status, ...counts.processes, processes: Object.freeze(roots.filter(item => matches(item.title, item.summary, item.artifactPath)).map(process)), relatedMatches: Object.freeze(q ? allProcesses.filter(item => item.schemaId !== 'tiinex.process.v1' && matches(item.title, item.summary, item.artifactPath)).map(process) : []), boundary: 'Root and matching position discovery only. Historical positions may coexist; read exact relevant sources and qualify lineage, invocation and applicability. Parent and path are not executable order.' }),
+    scaffolds: Object.freeze({ status: catalog.scaffolds?.status, ...counts.scaffolds, scaffolds: Object.freeze(allScaffolds.filter(item => matches(item.handle, item.name, item.purpose, item.artifactPath)).map(item => Object.freeze({ ...coord(item), handle: item.handle, name: item.name, purpose: item.purpose, targetKind: item.targetKind, sha256: item.sha256, readQualified: item.readQualified }))) }),
+    documentation: Object.freeze({ ...counts.documentation, entries: Object.freeze(q ? allDocs.filter(item => matches(item.title, item.sourcePath)).map(item => Object.freeze({ sourceId: item.sourceId, sourcePath: item.sourcePath, title: item.title, sha256: item.sha256 })) : []) }),
     schemas: Object.freeze({ state: catalog.schemas?.state, total: catalog.schemas?.total || 0, matching: q ? catalog.schemas?.matching || 0 : null, entries: Object.freeze(q ? catalog.schemas?.entries || [] : []) }),
+    methodSelection: METHOD_SELECTION_NAVIGATION,
     findings: Object.freeze([...(catalog.entries?.findings || []), ...(catalog.processes?.findings || []), ...(catalog.scaffolds?.findings || [])]),
     navigation: Object.freeze({
       search: projectPortableCliOperation(runtime, 'catalog', ['--brief', '--json', '--query', '<term>']),

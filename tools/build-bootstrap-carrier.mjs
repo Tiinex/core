@@ -38,13 +38,14 @@ export async function buildBootstrapCarrier({ outputDir = process.cwd() } = {}) 
   let receipt;
   try { receipt = JSON.parse(result.stdout); }
   catch { throw new Error(`tiinex.bootstrap-carrier.manufacture.invalid-json:${result.stdout.slice(0, 200)}`); }
-  if (result.code !== 0 || String(receipt?.status || '') !== 'ready' || String(receipt?.primaryOutput?.status || '') !== 'written') {
+  if (result.code !== 0 || String(receipt?.status || '') !== 'ready' || !['written','already-present-identical'].includes(receipt?.primaryOutput?.status) || receipt?.verification?.preflight !== 'qualified' || receipt?.verification?.packageInspection !== 'valid' || receipt?.verification?.roundtrip !== 'passed' || receipt?.humanOutput?.status !== 'ready' || receipt?.humanOutput?.normalEmissionBoundary?.canonicalFilePayloadCount !== 1 || !receipt?.humanOutput?.normalEmissionBoundary?.allowed?.includes('package-file')) {
     throw new Error(`tiinex.bootstrap-carrier.manufacture.failed:${result.code}:${String(receipt?.status || 'unknown')}:${result.stderr.trim()}`);
   }
   const outputPath = path.resolve(String(receipt.primaryOutput.path || ''));
   if (path.dirname(outputPath) !== targetDir || path.basename(outputPath) !== filename) throw new Error('tiinex.bootstrap-carrier.output.identity-mismatch');
   const bytes = await readFile(outputPath);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
+  if (receipt.primaryOutput.sha256 !== sha256 || receipt.primaryOutput.bytes !== bytes.byteLength || receipt.primaryOutput.projectedFilename !== filename || receipt.humanOutput.primary?.filename !== filename) throw new Error('tiinex.bootstrap-carrier.output.byte-identity-mismatch');
   return Object.freeze({
     schema: 'tiinex.bootstrap-carrier-export.v1',
     status: 'ready',

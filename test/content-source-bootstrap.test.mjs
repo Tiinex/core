@@ -194,3 +194,56 @@ test('workspace-qualified Handoff material resolves from reusable content source
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('manufacture resolves a conflicting content revision by the exact effective selected Workspace, not input order', async t => {
+  const { resolveSelectedTiinexContentSources } = await import('../src/tooling/portable/adapters/node/contentSource.discovery.js');
+  const { enumerateNodeWorkspace } = await import('../src/tooling/portable/adapters/node/handoff.manufacture.enumeration.js');
+  const { manufactureHandoffPackageV1Direct } = await import('../src/tooling/portable/handoff/handoffPackageV1.manufacture.js');
+  const { sealC14nV2Self } = await import('../src/integrity/integrity.c14nV2.js');
+  const { currentSchemaTarget } = await import('./helpers/current-schema-targets.mjs');
+  const { C14N_V2_VALIDATOR_TARGET } = await import('../src/integrity/integrity.methodReference.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'tiinex-effective-content-')); t.after(()=>rm(root,{recursive:true,force:true}));
+  const descriptor = id => sealC14nV2Self(`# Continuity Context\n\n- Envelope Schema: [tiinex.root.v1](${currentSchemaTarget('tiinex.root.v1')})\n- Current\n  - Current Schema: [tiinex.workspace.v1](${currentSchemaTarget('tiinex.workspace.v1')})\n  - Created At: 2026-09-24 01:00:00\n  - Authors: Fixture\n  - Summary: ${id} Workspace.\n  - Status: active/local\n\n---\n\n# ${id}\n\n## Workspace Entrypoints\n\n### Source\n\n- Source Kind: local-directory\n- Repository: Example/${id}\n- Root Path: .\n- Repo Files Discovery: on\n\n# Continuity Integrity\n\n- [sha256-base64url-c14n-v2](${C14N_V2_VALIDATOR_TARGET})\n  - Towards: self\n  - Value: \n`).markdown;
+  const wp = id => `.topics/.workspaces/${id}.workspace.md`;
+  const first = path.join(root,'first'), second = path.join(root,'second'), chrome = path.join(root,'chrome'), app = path.join(root,'app');
+  for (const [dir,id] of [[first,'interop'],[second,'interop'],[chrome,'chrome'],[app,'app']]) await write(path.join(dir,wp(id)),descriptor(id));
+  for (const [dir,value] of [[first,'previous'],[second,'selected']]) {
+    await write(path.join(dir,'package.json'),JSON.stringify({name:'@example/interop',version:'1.0.0',tiinex:{contentSource:{workspaceIds:['interop']}}}));
+    await write(path.join(dir,'.topics/.entries/entry.md'),value);
+    await write(path.join(dir,'.topics/.entries/.unknown/.processes/internal.md'),'inside entry, not a discovered process');
+    await write(path.join(dir,'.topics/.entries/.processes/inner.md'),'nested process');
+    await write(path.join(dir,'.topics/.entries/.workspaces/identity.md'),'not reusable content');
+    await write(path.join(dir,'.topics/.unknown/.entries/not-reusable.md'),'ignored hidden surface');
+  }
+  await write(path.join(second,'.topics/.entries/additional.md'),'new distinct content');
+  const a = await discoverLocalTiinexContentSource({root:first}), b = await discoverLocalTiinexContentSource({root:second});
+  const selected = (await enumerateNodeWorkspace(second,{workspaceId:'interop'})).materialization;
+  await assert.rejects(resolveSelectedTiinexContentSources({contentSources:[a,b]}),/identity-conflict:@example\/interop/);
+  for (const contentSources of [[a,b],[b,a]]) {
+    const result = await resolveSelectedTiinexContentSources({contentSources, selectedWorkspaceMaterializations:[selected]});
+    assert.equal(result.sources[0].representationSha256,b.representationSha256);
+    assert.equal(result.findings[0].workspaceId,'interop');
+    assert.deepEqual(result.findings[0].excludedRepresentationSha256,[a.representationSha256]);
+  }
+  await assert.rejects(resolveSelectedTiinexContentSources({contentSources:[a,b],selectedWorkspaceMaterializations:[{...selected,state:'bounded'}]}),/identity-conflict/);
+  await assert.rejects(resolveSelectedTiinexContentSources({contentSources:[a,b],selectedWorkspaceMaterializations:[{...selected,source:{kind:'qualified-package-parent-workspace',parentWorkspaceCoverage:'bounded'}}]}),/identity-conflict/);
+  await assert.rejects(resolveSelectedTiinexContentSources({contentSources:[a,b],selectedWorkspaceMaterializations:[{...selected,completenessEvidence:{state:'unqualified'}}]}),/identity-conflict/);
+  await assert.rejects(resolveSelectedTiinexContentSources({contentSources:[a,b],selectedWorkspaceMaterializations:[{...selected,entries:selected.entries.map(e=>e.path==='package.json'?{...e,sha256:'0'.repeat(64)}:e)}]}),/identity-conflict/);
+  await assert.rejects(resolveSelectedTiinexContentSources({contentSources:[a,b],selectedWorkspaceMaterializations:[{...selected,entries:selected.entries.filter(e=>!e.path.endsWith('additional.md')).map(e=>e.path.endsWith('entry.md')?{...e,bytes:999}:e)}]}),/identity-conflict/);
+  await assert.rejects(resolveSelectedTiinexContentSources({contentSources:[a,b],selectedWorkspaceMaterializations:[selected,{...selected,id:'other'}]}),/identity-conflict/);
+  const parentInput = await prepareNodeWorkspaceCarrierManufacturingInput({workspaceRoot:second,workspaceId:'interop',workspaceTargetPath:wp('interop'),runtimeRoot:ROOT});
+  const parent = manufactureHandoffPackageV1Direct(parentInput);
+  assert.equal(parent.status,'ready',JSON.stringify(parent.findings));
+  // Mixed local app/Chrome plus inherited interop; no duplicate Workspace.
+  const common = {workspaceRoot:app,workspaceId:'app',workspaceTargetPath:wp('app'),additionalWorkspaces:[{id:'chrome',root:chrome,workspaceTargetPath:wp('chrome')}],packageParentBundle:parent.bundle,packageParentWorkspaceIds:['all'],contentSources:[a,b],runtimeRoot:ROOT};
+  const mixed = await prepareNodeWorkspaceCarrierManufacturingInput(common);
+  assert.deepEqual(mixed.workspaceMaterializations.map(w=>w.id).sort(),['app','chrome','interop']);
+  assert.equal(mixed.toolingBootstrap.contentSelectionFindings[0].selectedRepresentationSha256,b.representationSha256);
+  const outgoing = manufactureHandoffPackageV1Direct(mixed);
+  assert.equal(outgoing.status,'ready',JSON.stringify(outgoing.findings));
+  // A local interop Workspace replaces the inherited same ID, not its global semantic authority.
+  const override = await prepareNodeWorkspaceCarrierManufacturingInput({...common,additionalWorkspaces:[...common.additionalWorkspaces,{id:'interop',root:first,workspaceTargetPath:wp('interop')}]});
+  assert.equal(override.workspaceMaterializations.filter(w=>w.id==='interop').length,1);
+  assert.equal(override.toolingBootstrap.contentSelectionFindings[0].selectedRepresentationSha256,a.representationSha256);
+  assert.equal(manufactureHandoffPackageV1Direct(override).status,'ready');
+});

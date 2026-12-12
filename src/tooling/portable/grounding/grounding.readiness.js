@@ -210,7 +210,7 @@ export function composeGroundingReadiness({ mode = 'loaded-material', authority 
   if (currentWorkAuthority.state === 'selected-handoff-task-frontier-resolved') {
     known.push(evidence('selected-handoff-current-task', 'resolved', `${currentWorkAuthority.frontier.length} exact Task control target(s) selected by the current Handoff.`));
   } else if (currentWorkAuthority.state === 'selected-handoff-bounded-work') {
-    known.push(evidence('selected-handoff-bounded-work', 'resolved', 'The selected Handoff explicitly controls current bounded work through qualified non-Task artifacts; nearest Task ancestry remains context-only.'));
+    known.push(evidence('selected-handoff-bounded-work', 'resolved', currentWorkAuthority.mode === 'selected-handoff-self-defined-work' ? 'The exact selected root Handoff defines its bounded transfer itself; no Task is inferred.' : 'The selected Handoff explicitly controls current bounded work through qualified non-Task artifacts; nearest Task ancestry remains context-only.'));
   } else if (currentWorkAuthority.state === 'nearest-task-frontier-resolved') {
     known.push(evidence('declared-current-frontier', 'resolved-fallback', `${currentWorkAuthority.frontier.length} nearest current Task anchor(s) are used only because the selected Handoff declares no Controlling Artifact target.`));
   } else {
@@ -460,10 +460,10 @@ function projectCurrentWork(currentWorkAuthority = {}, records = [], includeCurr
 
 function nextActionFor(state, topology, currentWorkAuthority = {}, continuity = {}, authority = null, capsule = null) {
   if (state === 'grounded-to-act') {
-    if (currentWorkAuthority.mode === 'selected-handoff-explicit-control') return Object.freeze({
+    if (['selected-handoff-explicit-control','selected-handoff-self-defined-work'].includes(currentWorkAuthority.mode)) return Object.freeze({
       kind: 'continue-selected-handoff-bounded-work',
       target: currentWorkAuthority.frontier?.length === 1 ? currentWorkAuthority.frontier[0]?.path || currentWorkAuthority.selectedHandoff || '' : currentWorkAuthority.selectedHandoff || '',
-      basis: currentWorkAuthority.frontier?.length ? 'exact selected Handoff explicitly controls the qualified nonterminal Task target(s); nearest Task ancestry is context-only; grounding does not establish Task completion or evaluate Done Criteria' : 'exact selected Handoff explicitly controls qualified non-Task work artifacts; no Task is promoted from nearest ancestry; grounding does not establish bounded-work completion'
+      basis: currentWorkAuthority.mode === 'selected-handoff-self-defined-work' ? 'exact qualified independent Handoff transfer declarations define bounded work; no Task or completion inferred' : currentWorkAuthority.frontier?.length ? 'exact selected Handoff explicitly controls the qualified nonterminal Task target(s); nearest Task ancestry is context-only; grounding does not establish Task completion or evaluate Done Criteria' : 'exact selected Handoff explicitly controls qualified non-Task work artifacts; no Task is promoted from nearest ancestry; grounding does not establish bounded-work completion'
     });
     return Object.freeze({ kind: 'continue-bounded-handoff-work', target: currentWorkAuthority.frontier?.[0]?.path || topology.currentFrontier[0]?.path || '', basis: 'qualified authority + qualified session holder Role binding + exact Required Context + cold-start continuity + selected-route Parent leaf + compatibility nearest-Task fallback because the selected Handoff declares no explicit Controlling Artifact target' });
   }

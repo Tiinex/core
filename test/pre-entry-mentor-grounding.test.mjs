@@ -60,3 +60,23 @@ test('pointerless orientation projects shared pre-Entry baseline but never decla
   assert.ok(out.groundingNavigation?.readExactSource);
   assert.equal(out.groundingBaseline?.command,'discover-carrier-frontier'); // projected invocation, not executed data
 });
+
+
+test('route-less Start and orientation compose independently discovered purpose and host without forging Guided Entry or changing formal routes', () => {
+  for (const mode of ['bootstrap','workspace','handoff']) {
+    const text = start(mode);
+    const method = text.indexOf('## Session Method Composition');
+    assert.ok(method > text.indexOf('## Common Pre-Entry Semantic Grounding'));
+    assert.ok(method < text.indexOf('## Guided Entry Selection Interpretation'));
+    assert.match(text,/purpose Entry \(What\).*Target Entry \(Where\)/);
+    assert.match(text,/same qualified purpose and Target methods whether operator-selected or independently discovered/);
+    assert.match(text,/not a forged transport selection or Role\/Task\/Handoff authority/);
+  }
+  assert.match(start('handoff'),/Discover an applicable Target independently from the observed host/);
+  const work = orient([{id:'native',title:'Native',bindingState:'verified'}]);
+  assert.match(work.nextAction.firstWorkBoundary,/Independently qualify a Target/);
+  assert.equal(work.selection,null);
+  assert.equal(work.authority,null);
+  const blank = orient([]);
+  assert.match(blank.nextAction.beforeInitialization,/independently qualify the applicable Target/);
+});

@@ -36,7 +36,7 @@ export async function buildToolingBootstrapTransportFiles(input = {}) {
   const manifestBytes = new TextEncoder().encode(`${JSON.stringify(sortJson(manifest), null, 2)}\n`);
   const manifestSha256 = sha256Hex(manifestBytes);
   const persistentVerification = delivery === 'persistent' ? verifyExpectedPersistentBootstrap(input.expected, manifest, manifestSha256) : Object.freeze({ state: 'not-required' });
-  const summary = Object.freeze({ schema: 'tiinex.portable.tooling-bootstrap.summary.v1', delivery, manifestSha256, representationSha256: runtime.representationSha256, runtimeRepresentationSha256: runtime.representationSha256, contentRepresentationSha256: content.representationSha256, compositionSha256, runtimeFiles: runtime.entries.length, runtimeBytes: runtime.totalBytes, contentSources: content.sources.length, contentFiles: content.entries.length, contentBytes: content.totalBytes, build: manifest.build, core: manifest.core, status: delivery === 'embedded' ? 'embedded-qualified' : 'persistent-identity-verified', persistentVerification });
+  const summary = Object.freeze({ schema: 'tiinex.portable.tooling-bootstrap.summary.v1', delivery, manifestSha256, representationSha256: runtime.representationSha256, runtimeRepresentationSha256: runtime.representationSha256, contentRepresentationSha256: content.representationSha256, compositionSha256, runtimeFiles: runtime.entries.length, runtimeBytes: runtime.totalBytes, contentSources: content.sources.length, contentFiles: content.entries.length, contentBytes: content.totalBytes, contentSelectionFindings: content.selectionFindings, build: manifest.build, core: manifest.core, status: delivery === 'embedded' ? 'embedded-qualified' : 'persistent-identity-verified', persistentVerification });
   const files = [transportFile('tiinex.bootstrap/manifest.json', manifestBytes, 'tooling-bootstrap-manifest', 'portable-tooling-bootstrap-control')];
   if (delivery === 'embedded') {
     for (const entry of runtime.entries) files.push(transportFile(`tiinex.bootstrap/runtime/${entry.path}`, entry.data, 'tooling-bootstrap-runtime', 'portable-tooling-bootstrap-runtime'));
@@ -82,6 +82,7 @@ async function enumerateBootstrapContent(input = {}) {
     sources: Object.freeze(sourceRecords),
     entries: Object.freeze(entries),
     surfaceCount,
+    selectionFindings: selection.findings,
     totalBytes: entries.reduce((sum, entry) => sum + entry.bytes, 0),
     representationSha256: sha256Text(stableJson(representation))
   });
