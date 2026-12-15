@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { mkdir, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { deriveHandoffConsolidationAllocation, deriveHandoffSiblingAllocation } from '../../handoff/carrierContinuationProjection.js';
@@ -42,9 +43,10 @@ export async function reserveHandoffSiblingIndex({ parentPackagePath = '', paren
   const dimension = String(parentDimension || '').trim();
   if (!parentPath || !/^[0-9a-f]{64}$/.test(digest) || !/^\d{3}(?:-\d+)*$/.test(dimension)) throw new Error('portable.cli.handoff-carrier.sibling-allocation.parent-unqualified');
   const allocationDir = path.join(path.dirname(parentPath), '.tiinex-handoff-sibling-allocations');
-  await mkdir(allocationDir, { recursive: true });
   const key = `${digest.slice(0, 24)}-${dimension.replace(/[^0-9-]/g, '')}`;
   const allocationPath = path.join(allocationDir, `${key}-${requestedSiblingIndex}.allocation`);
+  assertPortableOutputPath(path.basename(allocationPath),{absolutePath:allocationPath,kind:'carrier'});
+  await mkdir(allocationDir, { recursive: true });
   const record = Object.freeze({
     parentPackageSha256: digest,
     parentDimension: dimension,

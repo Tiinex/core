@@ -1,3 +1,4 @@
+import { inspectPortableOutputPath } from '../../../workspaces/path.portability.js';
 import path from 'node:path';
 import { stableFingerprintBytes, utf8Bytes, sha256Hex } from '../../../export/package.bytes.js';
 import { projectAssetReferenceRebind } from './asset.reference-rebind.js';
@@ -118,12 +119,20 @@ export function projectPortableAssetRelocation(input = {}) {
         sha256: sha256Hex(bytes), kind: 'artifact-create', pathChanged: false, bytesChanged: true, markdown }));
     }
   }
+  const filenamePortability = [];
+  for (const change of changes) {
+    if (!change.pathChanged && change.kind !== 'artifact-create') continue;
+    const length = inspectPortableOutputPath(change.toPath,{kind:'lineage'});
+    if (length.state === 'blocked') error(length.reasonCode,length.nextAction,{path:change.toPath,filenamePortability:length});
+    if (length.state === 'near-limit') filenamePortability.push(length);
+  }
   const operation = Object.freeze({ kind: 'relocate-assets', workspaceId, targetDirectory, lineageDimension: dimension, selectedPaths: changes.filter(x=>x.kind==='binary-asset').map(x => x.fromPath), ...(input.inspectionMode ? {inspectionMode: String(input.inspectionMode)} : {}) });
   const inputFingerprint = stableFingerprintBytes(utf8Bytes(JSON.stringify(inputs)));
   const planFingerprint = stableFingerprintBytes(utf8Bytes(JSON.stringify({ representationCoverage: coverage, operation, inputFingerprint, outputs: changes.map(({ workspaceId, fromPath, toPath, afterFingerprint }) => ({ workspaceId, fromPath, toPath, afterFingerprint })) })));
   const ready = !findings.length;
   return Object.freeze({ schema: ASSET_RELOCATION_PLAN_SCHEMA_ID, status: ready ? 'ready' : 'blocked', executable: ready,
     representationCoverage: coverage, referenceCoverage, operation, inputFingerprint, planFingerprint,
+    ...(filenamePortability.length ? {filenamePortability:Object.freeze(filenamePortability)} : {}),
     inputs: Object.freeze(inputs), changes: Object.freeze(changes), findings: Object.freeze(findings),
     findingSummary: Object.freeze({ error: findings.length, warning: 0, total: findings.length }),
     boundary: Object.freeze({ localOnly: true, noMutationDuringProjection: true, ordinaryFilesOnly: true, completeReferenceInventoryRequired: true, referencedMarkdownReboundAtomically: true, filenameDimensionIsNotSemanticParent: true, collisionsFailClosed: true, remoteWrite: false, gitMutation: false })

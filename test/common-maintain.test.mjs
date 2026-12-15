@@ -64,3 +64,23 @@ test('schema-declared local reference without Markdown link cannot be stranded',
  code(await f.maintain({remove:b,keep:a}),'surviving-schema-local-reference');assert.deepEqual(await f.inventory(),before);
  const revised=await f.draft(evidence.replaceAll(ref,path.posix.basename(a))),req=await f.request({remove:[{path:b,keep:a}],revise:[{path:e.artifact.path,body:revised}]});const pre=await f.maintain({request:req});assert.equal(pre.status,'qualified-preflight',JSON.stringify(pre.findings));await f.apply(pre);await f.assertHealthy();
 });
+
+
+test('exact no-change maintenance advises retaining current material; a frontier-only change is still real work',async t=>{
+ const f=await fixture(t),a=await f.create('Owner','Existing knowledge.'),b=await f.create('Current frontier','Existing work.');
+ const d=await f.draft(body('Owner','Existing knowledge.')),before=await f.inventory();
+ const p=await f.maintain({request:await f.request({revise:[{path:a,body:d}]})});
+ assert.equal(p.status,'qualified-preflight');assert.deepEqual(p.changes,[]);assert.equal(p.written,false);assert.match(p.nextAction,/No apply or new carrier is needed/);assert.deepEqual(await f.inventory(),before);
+ const result=await f.apply(p);assert.equal(result.written,false);assert.match(result.nextAction,/No apply or new carrier is needed/);assert.deepEqual(await f.inventory(),before);
+ const q=await f.maintain({request:await f.request({revise:[{path:a,body:d}],frontier:a})});assert.equal(q.status,'qualified-preflight');assert.equal(q.continuation.state,'explicit-frontier');assert.equal(q.continuation.before,b);assert.equal(q.continuation.after,a);assert.doesNotMatch(q.nextAction,/No apply or new carrier is needed/);
+ const update=await f.apply(q);assert.equal(update.written,true);assert.equal(JSON.parse(await f.read(state)).lastAuthoredPath,a);const after=await f.inventory();assert.deepEqual({...after,[state]:before[state]},before);
+});
+
+test('maintenance surfaces existing ordinary link candidates on actual body changes, not on identical revisions',async t=>{
+ const f=await fixture(t),a=await f.create('Owner','Existing knowledge.'),b=await f.create('Other','Independent.');
+ await f.write('README.md',`[owner](${a}#condition)\n[duplicate](${a})\n[pinned](https://example.invalid/${b})`);
+ const d=await f.draft(body('Owner','Revised meaning.')),before=await f.inventory();const pre=await f.maintain({request:await f.request({revise:[{path:a,body:d}]})});
+ assert.equal(pre.status,'qualified-preflight');assert.equal(pre.bodyReferences.candidateCount,1);assert.equal(pre.bodyReferences.candidates[0].path,'README.md');assert.equal(pre.bodyReferences.candidates[0].targets.length,1);assert.deepEqual(await f.inventory(),before);
+ await f.apply(pre);const after=await f.inventory();assert.equal(after['README.md'],before['README.md']);assert.equal(after[b],before[b]);
+ const same=await f.maintain({request:await f.request({revise:[{path:a,body:d}]})});assert.equal(same.bodyReferences,undefined);assert.deepEqual(same.changes,[]);
+});

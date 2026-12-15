@@ -12,6 +12,7 @@ import { initializePortableNodeRuntime } from '../src/tooling/portable/adapters/
 import { portableCanonicalBootstrapRuntime } from '../src/tooling/portable/schema/bootstrap/canonical.pack.js';
 import { fileURLToPath } from 'node:url';
 import { currentSchemaTarget } from './helpers/current-schema-targets.mjs';
+import { operationTargetFixture } from './helpers/target-entry-fixtures.mjs';
 
 const anchorRef='https://github.com/Tiinex/business/blob/a66906eef7f0033eb12893f92910336f82d01afa/.topics/roles/001-1-1-1-1-1-anchor-canonical-holder-cutover-role.trace.md';
 const sigmaRef='https://github.com/Tiinex/business/blob/a66906eef7f0033eb12893f92910336f82d01afa/.topics/roles/001-4-1-sigma-canonical-holder-cutover-role.trace.md';
@@ -524,4 +525,29 @@ integrationTest('filled prepare-return scaffold can be preflighted through exact
   assert.equal(authored.artifact.written,true);
   const state=JSON.parse(await readFile(statePath,'utf8'));
   assert.equal(state.returnHandoffPath,authored.artifact.path);
+});
+
+// An explicitly selected transport adaptation must survive the existing return
+// qualification and scaffold projection without altering route authority.
+integrationTest('qualified routed return carries the selected Target setting into manufacture without modifying its return transition',async t=>{
+  const {root}=await fixture(); t.after(()=>rm(root,{recursive:true,force:true}));
+  const {runtime:targetRuntime,binding}=operationTargetFixture();
+  const runtime={...exactRuntime,contentSources:[...exactRuntime.contentSources,...targetRuntime.contentSources.filter(s=>s.source.id==='@example/target')]};
+  const transitionPath=path.join(root,'.tiinex/return-transition.json');
+  const initial=await readFile(transitionPath,'utf8');
+  const qualified=await runQualifyReturnCli({positionals:[root],flags:{result:'result.txt',expected:'expected.txt','target-method':binding}},runtime);
+  assert.equal(qualified.status,'qualified');
+  assert.equal(await readFile(transitionPath,'utf8'),initial);
+  assert.equal(qualified.nextAction.invocation.args.at(-1),binding);
+  const prepared=await runPrepareReturnCli({positionals:[root],flags:{'target-method':binding}},runtime);
+  const args=prepared.nextAction.manufacture.invocation.args;
+  assert.equal(args[args.indexOf('--target-method')+1],binding);
+  assert.equal(args[args.indexOf('--extra-extension')+1],'preview');
+  assert.equal(prepared.authority.to,'Sigma');
+  assert.equal(prepared.authority.from,'Anchor');
+  assert.equal(await readFile(transitionPath,'utf8'),initial);
+  const generic=await runPrepareReturnCli({positionals:[root],flags:{}},runtime);
+  assert.ok(!generic.nextAction.manufacture.invocation.args.includes('--target-method'));
+  assert.equal(generic.authority.toReference,prepared.authority.toReference);
+  assert.equal(generic.scaffold.path,prepared.scaffold.path);
 });

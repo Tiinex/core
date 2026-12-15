@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import path from 'node:path';
 import { chmod, link, lstat, mkdir, readFile, rename } from 'node:fs/promises';
 import { sha256Hex, stableFingerprintBytes, utf8Bytes } from '../../../../export/package.bytes.js';
@@ -75,6 +76,7 @@ export async function commitQualifiedLocalChanges({ workspaceRoot, snapshots = [
   const known = new Map(snapshots.map(s=>[s.relative,s]));
   if (known.size !== snapshots.length || new Set(changes.map(c=>c.snapshot.relative)).size !== changes.length || changes.some(c=>known.get(c.snapshot.relative)!==c.snapshot || c.bytes!==null&&!Buffer.isBuffer(c.bytes) || c.bytes===null&&c.snapshot.bytes===null)) throw Error('portable.cli.author.commit.invalid-change-set');
   changes = changes.filter(({snapshot, bytes}) => !equalBytes(snapshot.bytes, bytes));
+  for (const {snapshot,bytes} of changes) if (snapshot.bytes === null && bytes !== null) assertPortableOutputPath(snapshot.relative,{absolutePath:path.resolve(workspaceRoot,snapshot.relative),kind:'lineage'});
   const plan = {
     inputs: changes.filter(x => x.snapshot.bytes !== null).map(({snapshot}) => ({ workspaceId: PARTICIPANT, path: snapshot.relative, fingerprint: stableFingerprintBytes(snapshot.bytes), sha256: sha256Hex(snapshot.bytes) })),
     changes: changes.map(({snapshot, bytes}) => ({ workspaceId: PARTICIPANT, fromPath: snapshot.relative, toPath: snapshot.relative, kind: bytes === null ? 'artifact-delete' : snapshot.bytes === null ? 'artifact-create' : 'artifact-update', bytesChanged: true, pathChanged: false, ...(bytes === null ? {} : { afterFingerprint: stableFingerprintBytes(bytes), afterSha256: sha256Hex(bytes) }) }))

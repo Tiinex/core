@@ -1,3 +1,4 @@
+import { canonicalCarrierFilename } from './carrierTransportFilename.js';
 import { packageFileBytes, sha256Hex } from '../../../export/package.bytes.js';
 import { normalizeHandoffCarrierProfile } from './carrierProfile.js';
 import { inspectHandoffPackageV1 } from './handoffPackageV1.inspect.js';
@@ -94,7 +95,7 @@ export function parentHandoffCarrierLineageFromBundle(bundle = {}, options = {})
   return Object.freeze({
     ...normalizeHandoffCarrierLineage({ ...lineage, dimension }),
     packageSha256: normalizeSha256(options.packageSha256 || ''),
-    packageFilename: String(options.packageFilename || '')
+    packageFilename: canonicalCarrierFilename(options.packageFilename || '')
   });
 }
 
@@ -141,7 +142,7 @@ export function carrierLineageFromCliParent({ bundle = {}, parentPath = '', pare
   const bytes = parentBytes ? packageFileBytes({ data: parentBytes }) : new Uint8Array();
   const packageIdentity = Object.freeze({
     packageSha256: bytes.byteLength ? sha256Hex(bytes) : '',
-    packageFilename: parentPath ? portableBasename(parentPath) : ''
+    packageFilename: parentPath ? canonicalCarrierFilename(portableBasename(parentPath)) : ''
   });
   const qualifiedDimension = normalizeDimension(qualifiedParentLineage?.dimension || '');
   const parent = qualifiedDimension

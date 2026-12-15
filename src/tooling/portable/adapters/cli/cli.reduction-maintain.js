@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { canonicalCarrierFilename } from '../../handoff/carrierTransportFilename.js';
 import { preflightPortableReduction } from '../../reduction/reduction.preflight.js';
 import { parseReductionCarrierLocator,qualifyReductionSourceContext } from '../../reduction/reduction.sourceContext.js';
 import { parseReductionEntries,qualifyRecord } from '../../reduction/reduction.shared.js';
@@ -37,12 +38,12 @@ export async function qualifyCarrierReductionMaintenance({root,flags,request,inv
   // The actual pre-delete Parent span must be recovered from one exact
   // checkpoint. Other carriers are historical Composition dependencies only.
   // Select by the reviewed declarations and exact local preimages, not order.
-  const declaredMatches=recovery.recoveries.filter(r=>removes.every(p=>declared.has(`${path.basename(r.identity.carrier)}::${r.identity.workspaceId}::${p}`)));
+  const declaredMatches=recovery.recoveries.filter(r=>removes.every(p=>declared.has(`${canonicalCarrierFilename(path.basename(r.identity.carrier))}::${r.identity.workspaceId}::${p}`)));
   const primaryMatches=declaredMatches.length===1?declaredMatches:declaredMatches.filter(r=>removes.every(p=>inventory.members.get(p)?.sha256===r.members.get(p)?.sha256));
   if(primaryMatches.length!==1)issue('destructive-source-checkpoint-unresolved',reduction,{matches:primaryMatches.map(r=>r.identity.carrier)});
   if(findings.length)return {findings};
   const primary=primaryMatches[0],{identity,members,immutableSources}=primary;
-  const locatorFor=(p)=>`${path.basename(identity.carrier)}::${identity.workspaceId}::${p}`;
+  const locatorFor=(p)=>`${canonicalCarrierFilename(path.basename(identity.carrier))}::${identity.workspaceId}::${p}`;
   const before=inspectPortableLineageIntegrity({files:asFiles(new Map([...inventory.members].map(([p,v])=>[p,v.text])))});
   const beforeByPath=new Map(before.artifacts.map(a=>[a.path,a]));
   const localRecords=normalizePortableInput({files:asFiles(new Map([...inventory.members].map(([p,v])=>[p,v.text])))}).records;
@@ -57,7 +58,7 @@ export async function qualifyCarrierReductionMaintenance({root,flags,request,inv
   for(const entry of parseReductionEntries(old.text)){
     for(const [key,value] of [['leaf',entry.leafTarget],['boundary',entry.collapseToTarget]]){
       const address=parseReductionCarrierLocator(value);
-      if(!address||address.carrier!==path.basename(identity.carrier)||address.workspace!==identity.workspaceId||!members.has(address.path))issue('leaf-or-boundary-carrier-coordinate-unqualified',entry.leafPath,{field:key,target:value});
+      if(!address||address.carrier!==canonicalCarrierFilename(path.basename(identity.carrier))||address.workspace!==identity.workspaceId||!members.has(address.path))issue('leaf-or-boundary-carrier-coordinate-unqualified',entry.leafPath,{field:key,target:value});
     }
   }
   // No unsupported "qualified" lifecycle inferred from file names/status.

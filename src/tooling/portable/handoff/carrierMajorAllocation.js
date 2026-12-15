@@ -1,3 +1,4 @@
+import { carrierTransportFilename } from './carrierTransportFilename.js';
 import { normalizeHandoffCarrierPrefix } from './carrierLineage.js';
 
 export const HANDOFF_CARRIER_MAJOR_ALLOCATION_SCHEMA_ID = 'tiinex.portable.handoff-carrier-major-allocation.v1';
@@ -14,8 +15,12 @@ export function projectHandoffCarrierMajorAllocation(input = {}) {
   if (!prefix) return result('blocked', 'prefix-required', prefix, 0, '', []);
 
   const observed = [];
+  const observedNames = new Set();
   for (const value of Array.isArray(input.existingFilenames) ? input.existingFilenames : []) {
-    const parsed = parseTransportMajor(value);
+    const name = carrierTransportFilename(value)?.canonicalFilename;
+    if (!name || observedNames.has(name.toLowerCase())) continue;
+    observedNames.add(name.toLowerCase());
+    const parsed = parseTransportMajor(name);
     if (parsed && parsed.prefix === prefix) observed.push(parsed);
   }
   const parent = parseTransportMajor(input.parentFilename || '');
@@ -42,7 +47,9 @@ export function parseHandoffCarrierTransportMajor(value = '') {
   const raw = String(value || '').trim();
   if (!raw) return null;
   const filename = raw.replace(/\\/g, '/').split('/').pop() || raw;
-  const stem = filename.replace(/\.handoff-package\.zip$/i, '');
+  const canonical = carrierTransportFilename(filename)?.canonicalFilename;
+  if (!canonical) return null;
+  const stem = canonical.replace(/\.handoff-package\.zip$/i, '');
   const prefixed = stem.match(/^(.*?)-(\d{3})(?=(?:-|(?: \(\d+\))?$))/);
   if (prefixed) {
     const prefix = String(prefixed[1] || '').trim().toLocaleLowerCase();

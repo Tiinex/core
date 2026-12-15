@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../workspaces/path.portability.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,6 +14,12 @@ export async function writePortableArtifactSet(result = {}, outputDir = '', opti
   const root = path.resolve(String(outputDir || '').trim());
   if (!outputDir) throw new Error('portable.artifact-set.output-dir.required');
   const artifacts = normalizeCreatedArtifacts(result.artifacts || []);
+  for (const artifact of artifacts) assertPortableOutputPath(artifact.path,{absolutePath:safeOutputPath(root,artifact.path),kind:'lineage'});
+  if (options.bundlePath) {
+    assertPortableOutputPath(path.basename(options.bundlePath),{absolutePath:path.resolve(options.bundlePath)});
+    const context = options.includeContext === false ? [] : normalizeContextArtifacts(result.lineageClosure?.context || []);
+    for (const member of [...artifacts, ...context, ...normalizeAssets(result,options,artifacts)]) assertPortableOutputPath(member.path);
+  }
   await mkdir(root, { recursive: true });
   const receipts = [];
   for (const artifact of artifacts) {
@@ -37,6 +44,7 @@ export async function writePortableArtifactSetBundle(result = {}, outputPath = '
   requireClean(result);
   const target = path.resolve(String(outputPath || '').trim());
   if (!outputPath) throw new Error('portable.artifact-set.bundle-output.required');
+  assertPortableOutputPath(path.basename(target),{absolutePath:target});
   const created = normalizeCreatedArtifacts(result.artifacts || []);
   const contextAll = normalizeContextArtifacts(result.lineageClosure?.context || []);
   const context = options.includeContext === false ? [] : contextAll;

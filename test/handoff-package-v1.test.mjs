@@ -1211,6 +1211,7 @@ test('pointerless siblings use exact parent identity and explicitly disjoint com
     await assert.rejects(prepare('one',{'new-root':true,'package-sibling-index':'2'}),/sibling-index.requires-progression-parent/);
     await assert.rejects(prepare('one',{'package-parent':parentPath,'package-major':true,'package-sibling-index':'2'}),/sibling-index.requires-progression-parent/);
     const defaultChild=await build('one',{'package-parent':parentPath,'package-parent-workspaces':'all'});assert.equal(defaultChild.inspection.carrierProjection.lineage.dimension,'001-1');assert.deepEqual(snapshot(defaultChild),original);
+    const rollover=await build('one',{'package-parent':parentPath,'package-parent-workspaces':'all','package-major':true,'major-reason':'portability rollover, work remains open'});assert.equal(rollover.inspection.carrierProjection.lineage.dimension,'002');assert.equal(rollover.inspection.carrierProjection.lineage.parentDimension,'001');assert.equal(rollover.manufacturingEvidence.carrierAllocation.provenance.parentPackageSha256,sha256Hex(parentBytes));assert.deepEqual(snapshot(rollover),original);
   } finally {await rm(dir,{recursive:true,force:true});}
 });
 

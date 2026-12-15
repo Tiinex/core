@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../workspaces/path.portability.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -17,6 +18,7 @@ const RESULT_VERIFIER_SOURCE = path.resolve(MODULE_DIR, '../bootstrap/artifact.r
 export async function writePortableArtifactResultPackage(result = {}, outputPath = '', context = {}) {
   const target = path.resolve(String(outputPath || '').trim());
   if (!String(outputPath || '').trim()) throw new Error('portable.artifact-result.path.required');
+  assertPortableOutputPath(path.basename(target),{absolutePath:target});
   assertCleanCreation(result, context.writeReceipt);
 
   const createdAt = normalizeCreatedAt(context.createdAt);

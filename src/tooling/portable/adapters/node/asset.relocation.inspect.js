@@ -1,3 +1,4 @@
+import { inspectPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import path from 'node:path';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { stableFingerprintBytes, sha256Hex, utf8Bytes } from '../../../../export/package.bytes.js';
@@ -85,6 +86,13 @@ export async function inspectPortableAssetRelocationWorkspace(input={}) {
   const scanEvidence={ mode:'local-workspace-supported-text-v1', scannedTextFiles:archive.size - assets.length, excludedTrees:[...IGNORED].sort(), boundary:'Checks all enumerated supported UTF-8 text and Markdown links; binary/proprietary metadata or arbitrary runtime references are not certified.' };
   if(findings.length)return blocked('asset-relocation.inspect.references-or-source-uncertain','Workspace inventory cannot be safely projected.',{findings,scanEvidence});
   const projected=projectPortableAssetRelocation({workspaceId,targetDirectory:directory,lineageDimension:dimension,assets,referenceMaterials,targetDirectoryEntries,artifactCreation:input.artifactCreation,representationCoverage:'complete',referenceCoverage:'complete',inspectionMode:scanEvidence.mode});
+  if(projected.status==='ready') {
+    const lengths=projected.changes.filter(c=>c.pathChanged||c.kind==='artifact-create').map(c=>inspectPortableOutputPath(c.toPath,{absolutePath:path.join(root,c.toPath),kind:'lineage'}));
+    const blockedLengths=lengths.filter(x=>x.state==='blocked');
+    if(blockedLengths.length)return blocked('portable.output-path.destination-unportable','No asset or artifact may be moved until every proposed destination fits the output budget.',{filenamePortability:blockedLengths,scanEvidence});
+    const advice=lengths.filter(x=>x.state==='near-limit');
+    if(advice.length)return Object.freeze({...projected,filenamePortability:advice,inspection:scanEvidence});
+  }
   return Object.freeze({...projected,inspection:scanEvidence});
   function blocked(code,message,detail={}) {return Object.freeze({schema:'tiinex.portable.asset-relocation-workspace-inspection.v1',status:'blocked',executable:false,findings:[{severity:'error',code,message,...detail}],findingSummary:{error:1,warning:0,total:1}});}
 }

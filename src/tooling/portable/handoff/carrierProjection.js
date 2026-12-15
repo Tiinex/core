@@ -1,3 +1,5 @@
+import { canonicalCarrierFilename } from './carrierTransportFilename.js';
+import { inspectPortableOutputPath, assertPortableOutputPath } from '../../../workspaces/path.portability.js';
 import { inspectHandoffPackageV1 } from './handoffPackageV1.inspect.js';
 import { normalizeHandoffCarrierPrefix } from './carrierLineage.js';
 import { parseHandoffCarrierTransportMajor } from './carrierMajorAllocation.js';
@@ -61,11 +63,13 @@ export function projectHandoffHumanOutput(input = {}) {
   const collisionInstance = normalizeCarrierCollisionInstance(input.collisionInstance || 1);
   const baseFilename = status === 'ready' ? transportFilename(input.filename, carrierFilename(carrierPrefix, dimension, selected)) : '';
   const filename = status === 'ready' ? carrierFilenameForInstance(baseFilename, collisionInstance) : '';
+  const filenamePortability = filename ? assertPortableOutputPath(filename,{kind:'carrier'}) : null;
   const continueFrom = String(selected?.pointerPath || '');
   const transportText = status === 'ready' ? routedTransportText(startPath, continueFrom) : '';
   return Object.freeze({
     schema: HANDOFF_HUMAN_OUTPUT_SCHEMA_ID,
     status,
+    ...(filenamePortability?.state==='near-limit'?{filenamePortability}:{}),
     primary: status === 'ready' ? Object.freeze({
       kind: 'handoff-package',
       filename,
@@ -135,10 +139,12 @@ export function projectWorkspaceCarrierHumanOutput(input = {}) {
   const canonicalFilename = `${lineagePrefix || 'tiinex'}-${dimension}.handoff-package.zip`;
   const baseFilename = transportFilename(input.filename, canonicalFilename);
   const filename = carrierFilenameForInstance(baseFilename, collisionInstance);
+  const filenamePortability = ready ? assertPortableOutputPath(filename,{kind:'carrier'}) : null;
   const content = ready ? routeLessTransportText(startPath, 'workspace') : '';
   return Object.freeze({
     schema: HANDOFF_HUMAN_OUTPUT_SCHEMA_ID,
     status: ready ? 'ready' : 'blocked',
+    ...(filenamePortability?.state==='near-limit'?{filenamePortability}:{}),
     primary: ready ? Object.freeze({ kind: 'workspace-package', filename, carrierPrefix: lineagePrefix, dimension, startPath, parentDimension: String(projection.lineage?.parentDimension || ''), checkpointKind: String(projection.lineage?.checkpointKind || ''), routeId: '', workspaceId: '', workspaceRelativeHandoffPath: '', collisionInstance, singleHumanTransportChoice: true }) : null,
     routes: Object.freeze([]),
     normalInlineRouting: ready ? Object.freeze({ kind: 'transport-text', content, normalEmission: true, requiredForHumanCompletion: true, placement: 'adjacent-to-primary', authority: 'qualified-package-start-only' }) : null,
@@ -158,11 +164,13 @@ export function projectBootstrapCarrierHumanOutput(input = {}) {
   const dimension = String(projection.lineage?.dimension || '001');
   const startPath = String(projection.startPath || `${HANDOFF_PACKAGE_V1_ARTIFACT_ROOT_DIMENSION}-1-READ-BEFORE-PROCEEDING.trace.md`);
   const filename = transportFilename(input.filename, `tiinex-${dimension}.handoff-package.zip`);
+  const filenamePortability = ready ? assertPortableOutputPath(filename,{kind:'carrier'}) : null;
   const replacement = input.replacement === true || String(input.intent || '').trim().toLowerCase() === 'replacement';
   const content = ready ? routeLessTransportText(startPath, replacement ? 'bootstrap-replacement' : 'bootstrap') : '';
   return Object.freeze({
     schema: HANDOFF_HUMAN_OUTPUT_SCHEMA_ID,
     status: ready ? 'ready' : 'blocked',
+    ...(filenamePortability?.state==='near-limit'?{filenamePortability}:{}),
     primary: ready ? Object.freeze({ kind: 'bootstrap-package', filename, dimension, startPath, parentDimension: String(projection.lineage?.parentDimension || ''), checkpointKind: String(projection.lineage?.checkpointKind || ''), routeId: '', workspaceId: '', workspaceRelativeHandoffPath: '', collisionInstance: 1, singleHumanTransportChoice: true }) : null,
     routes: Object.freeze([]),
     normalInlineRouting: ready ? Object.freeze({ kind: 'transport-text', content, normalEmission: true, requiredForHumanCompletion: true, placement: 'adjacent-to-primary', authority: 'qualified-package-start-only' }) : null,
@@ -184,13 +192,14 @@ function safeCarrierRoleToken(value = '') {
   return String(value || '').trim().toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/gu, '').replace(/[^a-z0-9._-]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 80);
 }
 
-function transportFilename(candidate = '', fallback = '') {
+function transportFilename(candidate = '', fallback = '', { historicalObservation = false } = {}) {
   const raw = String(candidate || '');
-  const value = raw.trim();
+  const value = canonicalCarrierFilename(raw.trim());
   if (!value) return fallback;
-  if (raw !== value || !value.endsWith('.handoff-package.zip') || /[<>:"/\\|?*\x00-\x1f\x7f]/.test(value) || /[. ]$/.test(value) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value) || new TextEncoder().encode(value).byteLength > 255) {
+  if (raw !== raw.trim() || raw.includes("/") || raw.includes("\\") || !value.endsWith('.handoff-package.zip') || /[<>:"/\\|?*\x00-\x1f\x7f]/.test(value) || /[. ]$/.test(value) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value)) {
     throw new Error('portable.handoff-carrier.filename.invalid');
   }
+  if (!historicalObservation) assertPortableOutputPath(value,{kind:'carrier'});
   return value;
 }
 
@@ -252,7 +261,7 @@ export function projectHandoffCarrierOutputFromPackage(input = {}) {
 export function projectHandoffCarrierTransportName(input = {}) {
   const mode = String(input.mode || 'continuation').trim().toLowerCase();
   let parentFilename = '';
-  try { parentFilename = transportFilename(input.parentFilename || input.filename || '', ''); }
+  try { parentFilename = transportFilename(input.parentFilename || input.filename || '', '', {historicalObservation:true}); }
   catch { return transportNameResult('blocked', mode, 'parent-filename-invalid', '', '', 0, ''); }
   if (!parentFilename) return transportNameResult('blocked', mode, 'parent-filename-required', '', '', 0, '');
 
@@ -272,7 +281,7 @@ export function projectHandoffCarrierTransportName(input = {}) {
     const majors = [parsedParent.major];
     for (const value of Array.isArray(input.existingFilenames) ? input.existingFilenames : []) {
       let filename = '';
-      try { filename = transportFilename(value, ''); } catch { continue; }
+      try { filename = transportFilename(value, '', {historicalObservation:true}); } catch { continue; }
       const parsed = parseTransportMajor(filename);
       if (parsed && parsed.prefix === parsedParent.prefix) majors.push(parsed.major);
     }
@@ -309,6 +318,9 @@ function parseTransportMajor(filename = '') {
 }
 
 function transportNameResult(status, mode, reasonCode, parentFilename, filename, ordinalOrMajor, prefix) {
+  const length = status==='ready' ? inspectPortableOutputPath(filename,{kind:'carrier'}) : null;
+  if(length?.state==='blocked') {status='blocked';reasonCode=length.reasonCode;filename='';}
+
   return Object.freeze({
     schema: 'tiinex.portable.handoff-carrier-transport-name.v1',
     status,
@@ -319,6 +331,7 @@ function transportNameResult(status, mode, reasonCode, parentFilename, filename,
     filename,
     ordinalOrMajor,
     prefix,
+    ...(length && length.state!=='ready'?{filenamePortability:length,nextAction:length.nextAction}:{}),
     boundary: 'Transport filename progression is independent from qualified carrier lineage. This projection consumes only explicit transport filenames and host-observed destination names; it never creates or alters carrier lineage.'
   });
 }
@@ -326,7 +339,8 @@ function transportNameResult(status, mode, reasonCode, parentFilename, filename,
 export function projectHandoffCarrierOutputCollision(input = {}) {
   let filename = '';
   try { filename = transportFilename(input.filename || input.baseFilename || '', ''); }
-  catch {
+  catch(error) {
+    if(error.pathPortability) return Object.freeze({schema:'tiinex.portable.handoff-carrier-output-collision.v1',status:'blocked',state:'blocked',reasonCode:error.pathPortability.reasonCode,filename:'',collisionInstance:0,filenamePortability:error.pathPortability,nextAction:error.pathPortability.nextAction});
     return Object.freeze({
       schema: 'tiinex.portable.handoff-carrier-output-collision.v1',
       status: 'blocked',
@@ -347,10 +361,12 @@ export function projectHandoffCarrierOutputCollision(input = {}) {
     boundary: 'Hosts report observed destination filenames. Core owns transport-only collision naming; collision markers never alter carrier lineage.'
   });
   const observed = new Set((Array.isArray(input.existingFilenames) ? input.existingFilenames : [])
-    .map((value) => String(value || '').trim().toLocaleLowerCase())
+    .map((value) => canonicalCarrierFilename(String(value || '').trim()).toLocaleLowerCase())
     .filter(Boolean));
   for (let collisionInstance = 1; collisionInstance < 1000; collisionInstance += 1) {
     const candidate = carrierFilenameForInstance(filename, collisionInstance);
+    const length=inspectPortableOutputPath(candidate,{kind:'carrier'});
+    if(length.state==='blocked') return Object.freeze({schema:'tiinex.portable.handoff-carrier-output-collision.v1',status:'blocked',state:'blocked',reasonCode:length.reasonCode,filename:'',collisionInstance:0,filenamePortability:length,nextAction:length.nextAction});
     if (!observed.has(candidate.toLocaleLowerCase())) return Object.freeze({
       schema: 'tiinex.portable.handoff-carrier-output-collision.v1',
       status: 'ready',
@@ -358,6 +374,7 @@ export function projectHandoffCarrierOutputCollision(input = {}) {
       reasonCode: '',
       filename: candidate,
       collisionInstance,
+      ...(length.state==='near-limit'?{filenamePortability:length,nextAction:length.nextAction}:{}),
       boundary: 'Hosts report observed destination filenames. Core owns transport-only collision naming; collision markers never alter carrier lineage.'
     });
   }

@@ -1,3 +1,4 @@
+import { inspectPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {sha256Hex,utf8Bytes} from '../../../../export/package.bytes.js';
@@ -108,6 +109,7 @@ export async function inspectPortableCrossWorkspaceClosedGraph(input={}) {
   moves.push({kind:'artifact',fromPath:from,toPath:map.get(from),sourceSha256:sha256Hex(utf8Bytes(markdown)),outputSha256:sha256Hex(utf8Bytes(content)),outputMarkdown:content});
  }
  for(const from of assets){const bytes=await readFile(loc(src.workspaceRoot,from));moves.push({kind:'binary-asset',fromPath:from,toPath:map.get(from),sourceSha256:sha256Hex(bytes),outputSha256:sha256Hex(bytes)});}
+ for(const m of moves){const length=inspectPortableOutputPath(m.toPath,{absolutePath:loc(dst.workspaceRoot,m.toPath),kind:'lineage'});if(length.state==='blocked')return {...fail(length.reasonCode,length.nextAction),filenamePortability:length};}
  const plan={schema:CROSS_WORKSPACE_GRAPH_BUNDLE_SCHEMA,status:'ready',executable:true,operation:op,
  sourceWorkspace:{workspaceId:src.workspaceId,workspaceRoot:path.resolve(src.workspaceRoot)},targetWorkspace:{workspaceId:dst.workspaceId,workspaceRoot:path.resolve(dst.workspaceRoot)},
  inspection:inspected,moves,boundary:{scope:'closed-semantic-parent-graph-with-exact-owned-assets',externalParent:false,incomingReaders:false,readOnlyPlan:true,thirdWorkspaces:'not-certified'}};

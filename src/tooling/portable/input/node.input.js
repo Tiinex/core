@@ -1,7 +1,9 @@
+import { carrierTransportFilename, isZipTransportPath } from '../handoff/carrierTransportFilename.js';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { zipBufferToImportEntries } from '../../../adapters/archive/archive.adapter.js';
 import { portableFinding } from '../findings.js';
+import { createHash } from 'node:crypto';
 
 const DEFAULT_MAX_FILES = 4000;
 const DEFAULT_MAX_TEXT_BYTES = 4 * 1024 * 1024;
@@ -11,6 +13,7 @@ const PACKAGE_CONTROL_JSON_RE = /^tiinex\.package\/[^/]+\.json$/i;
 
 export async function loadNodePortableInput(targets, options = {}) {
   const list = normalizeTargets(targets);
+  options = {...options, carrierObservations: options.carrierObservations || new Map()};
   const files = [];
   const findings = [];
   const maxFiles = positiveInteger(options.maxFiles, DEFAULT_MAX_FILES);
@@ -71,8 +74,21 @@ async function readSingleFile(absolute, files, findings, options = {}) {
     return;
   }
 
-  if (/\.zip$/i.test(absolute)) {
-    await readZipFile(absolute, files, findings, options);
+  if (isZipTransportPath(absolute)) {
+    const carrier = carrierTransportFilename(absolute);
+    if (!carrier) { await readZipFile(absolute, files, findings, options); return; }
+    let bytes;
+    try { bytes = await readFile(absolute); }
+    catch (error) { findings.push(portableFinding('error','portable.node.zip.read-failed','Zip input could not be materialized.',{ref:absolute,detail:String(error.message || error)})); return; }
+    const key = path.join(path.dirname(absolute), carrier.canonicalFilename);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const prior = options.carrierObservations?.get(key);
+    if (prior) {
+      if (prior.sha256 !== sha256) throw new Error(`portable.node.carrier-transport-copy.divergent: ${prior.path} and ${absolute}`);
+      return; // identical representations of the same observed carrier name
+    }
+    options.carrierObservations?.set(key, {sha256, path:absolute});
+    await readZipFile(absolute, files, findings, options, bytes);
     return;
   }
   if (!TEXT_RE.test(absolute)) {

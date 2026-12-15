@@ -1,9 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { parseArtifactMarkdown } from '../../../../artifacts/artifact.parse.js';
-import { canonicalC14nV2SelfState } from '../../../../integrity/integrity.c14nV2.js';
-import { parsePortableSchemaDocument } from '../../schema/schema.contract.js';
+import { readExactBodySection } from '../../content/contentSource.sections.js';
 import { readPortableSelectedContent } from '../../content/contentSource.read.js';
 import { discoverCarrierFrontier } from '../node/carrierFrontier.discovery.js';
 
@@ -13,7 +11,6 @@ import { discoverCarrierFrontier } from '../node/carrierFrontier.discovery.js';
 const OPERATIONS = new Set(['init-workspace', 'author', 'manufacture-handoff-package', 'review-deliverable']);
 const PHASES = new Set(['before', 'after', 'after-preflight']);
 const MAX_CONTEXT_BYTES = 64 * 1024;
-const MAX_EXCERPT_BYTES = 12 * 1024;
 const MAX_SOURCES = 4;
 const BOUNDARY = 'Experimental read-only presentation of exact caller-selected source sections. Selection, currentness, applicability, authority and satisfaction remain to be established by the actor. No semantic PASS, execution, write permission, acceptance or transport change is inferred. A partial recovery checkpoint remains permitted.';
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -89,17 +86,9 @@ export async function projectDecisionGuidance(parsed, runtime = {}, phase = deci
       if (read.sha256 !== sha256 || digest(Buffer.from(read.content, 'utf8')) !== sha256) {
         material.push({ ...locator, section, state: 'unavailable', reason: 'source-digest-mismatch', expectedSha256: sha256, observedSha256: read.sha256 }); continue;
       }
-      const artifact = parseArtifactMarkdown(read.content);
-      if (!artifact.hasContinuityContext || canonicalC14nV2SelfState(read.content).state !== 'verified' || !artifact.envelope.current.schema.id) {
-        material.push({ ...locator, section, state: 'unavailable', reason: 'artifact-self-integrity-or-envelope-unverified' }); continue;
-      }
-      // Reuse existing heading navigation. Exact full section (including
-      // subordinate headings), or no excerpt. No paraphrase or silent cut.
-      const sections = parsePortableSchemaDocument(artifact.body.text).sections.filter(s => s.title === section && s.level > 1);
-      if (sections.length !== 1) { material.push({ ...locator, section, state: 'unavailable', reason: 'section-missing-or-ambiguous' }); continue; }
-      const excerpt = sections[0].fullContent;
-      if (Buffer.byteLength(excerpt, 'utf8') > MAX_EXCERPT_BYTES) { material.push({ ...locator, section, state: 'unavailable', reason: 'section-too-large-read-exact-source', sha256 }); continue; }
-      material.push(Object.freeze({ ...locator, section, state: 'projected', sourceSha256: sha256, schemaId: artifact.envelope.current.schema.id, excerptSha256: digest(Buffer.from(excerpt,'utf8')), excerpt, excerptBasis: 'exact-complete-body-section-normalized-line-endings-and-surrounding-whitespace' }));
+      const selected = readExactBodySection(read, section, sha256);
+      if (selected.reason) { material.push({ ...locator, section, state: 'unavailable', reason: selected.reason, ...(selected.reason === 'section-too-large-read-exact-source' ? { sha256 } : {}) }); continue; }
+      material.push(Object.freeze({ ...locator, section, state: 'projected', ...selected }));
     } catch { material.push({ ...locator, section, state: 'unavailable', reason: 'selected-material-read-failed' }); }
   }
   const count = material.filter(m => m.state === 'projected').length;

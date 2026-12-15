@@ -31,7 +31,10 @@ export function searchPortableLineage(input = {}, options = {}) {
     if (query && score <= 0) continue;
     matches.push(buildMatch(record, node, audit, relation, score, query, filters));
   }
-  matches.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+  // Preserve existing weighted lexical matches. Among equally scored records,
+  // a contiguous query on one line is more informative than scattered words.
+  // This is a navigation tie-break, not a semantic/ownership ranking.
+  matches.sort((a, b) => b.score - a.score || Number(Boolean(b.phraseMatch)) - Number(Boolean(a.phraseMatch)) || a.path.localeCompare(b.path));
   const limited = matches.slice(filters.offset, filters.offset + filters.limit);
   const findings = [...material.findings];
   if (!query && !hasActiveFilters(filters)) findings.push(portableFinding('info', 'portable.lineage-search.unfiltered', 'No query or restrictive filter was supplied; all loaded lineage records are eligible.'));
@@ -196,6 +199,14 @@ function containsToken(value, token) {
   return new RegExp(`(?<![0-9])${token}(?![0-9])`).test(value);
 }
 
+// Use the same normalized vocabulary as token matching. Numeric-interval
+// endpoints retain their boundary guards even when part of a longer query.
+function phraseOffset(value, tokens) {
+  if (tokens.length < 2) return -1;
+  const escaped = tokens.map(token => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(' ');
+  return value.search(new RegExp(`${isNumericInterval(tokens[0]) ? '(?<![0-9])' : ''}${escaped}${isNumericInterval(tokens.at(-1)) ? '(?![0-9])' : ''}`));
+}
+
 function buildSnippet(record, node, query, filters) {
   const tokens = tokenize(query);
   const maxChars = filters.snippetChars;
@@ -213,7 +224,7 @@ function buildSnippet(record, node, query, filters) {
       const normalized = normalizeText(text);
       if (!text || !normalized) continue;
       const hits = tokens.filter(token => containsToken(normalized, token));
-      if (hits.length) candidates.push({field, text, hits});
+      if (hits.length) candidates.push({field, text, hits, phraseAt: phraseOffset(normalized, tokens)});
     }
   };
   add('body', searchableBody(record));
@@ -224,14 +235,14 @@ function buildSnippet(record, node, query, filters) {
   add('origin', record.origin || node.origin);
   add('trace', record.trace || node.trace);
   add('source', [record.sourceMode, record.source?.label, record.source?.path, record.source?.boundary].filter(Boolean).join(' '));
-  candidates.sort((a,b) => b.hits.length-a.hits.length);
+  candidates.sort((a,b) => Number(b.phraseAt >= 0)-Number(a.phraseAt >= 0) || b.hits.length-a.hits.length);
   const best = candidates[0];
   if (!best) return {snippet:'', snippetField:''};
   // Locate the actual match in the original line, including Unicode ranges.
   // Prefix normalization handles accents, punctuation and whitespace without
   // introducing synthetic content. Excerpt is navigation, never an audit.
   const target = best.hits[0];
-  const matchAt = normalizeText(best.text).indexOf(target);
+  const matchAt = best.phraseAt >= 0 ? best.phraseAt : normalizeText(best.text).indexOf(target);
   let index = 0;
   if (matchAt >= 0) {
     // Map normalized character position to original offset in linear time.
@@ -248,13 +259,13 @@ function buildSnippet(record, node, query, filters) {
     }
   }
   // For a range, prefer a raw boundary-aware match over the generic mapping.
-  if (isNumericInterval(target)) {
+  if (isNumericInterval(target) && best.phraseAt < 0) {
     const [left,right] = target.split('-');
     const exact = new RegExp(`(?<![0-9])${left}\\s*[-–—−]\\s*${right}(?![0-9])`).exec(best.text);
     if (exact) index = exact.index;
   }
   const start = Math.max(0, index - Math.floor(maxChars / 3));
-  return {snippet:`${start ? '…' : ''}${best.text.slice(start,start+maxChars)}${start+maxChars<best.text.length?'…':''}`, snippetField:best.field};
+  return {snippet:`${start ? '…' : ''}${best.text.slice(start,start+maxChars)}${start+maxChars<best.text.length?'…':''}`, snippetField:best.field, ...(tokens.length > 1 ? {phraseMatch: best.phraseAt >= 0} : {})};
 }
 
 function buildFacets(matches = []) {

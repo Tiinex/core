@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../workspaces/path.portability.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { inspectExportPackageBundle } from '../../../export/package.builder.js';
@@ -16,8 +17,9 @@ export async function writePortableRuntimePackageZip(bundle = {}, outputPath = '
   const target = path.resolve(String(outputPath || '').trim());
   if (!outputPath) throw new Error('portable.runtime-package.zip.output.required');
   if (!target.toLowerCase().endsWith('.zip')) throw new Error('portable.runtime-package.zip.output.extension');
-  await mkdir(path.dirname(target), { recursive: true });
+  assertPortableOutputPath(path.basename(target),{absolutePath:target});
   const buffer = portableRuntimePackageZipBuffer(bundle);
+  await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, buffer);
   return Object.freeze({
     schema: 'tiinex.portable.runtime-package.zip-write.v1',

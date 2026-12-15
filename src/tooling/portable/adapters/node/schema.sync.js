@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -16,6 +17,7 @@ const SCHEMA_SUFFIX = '.schema.md';
 export async function synchronizeNativeSchemas(options = {}) {
   const plan = await buildNativeSchemaSyncPlan(options);
   if (plan.status !== 'ready') return resultFromPlan(plan, 'sync', false);
+  for (const output of plan.outputs) assertPortableOutputPath(path.basename(output.path),{absolutePath:output.path});
   let filesWritten = 0;
   for (const output of plan.outputs) if (await writeOutputIfChanged(output)) filesWritten += 1;
   for (const stalePath of plan.removals) await rm(stalePath, { force: true });

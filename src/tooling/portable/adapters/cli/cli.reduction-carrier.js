@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { canonicalCarrierFilename } from '../../handoff/carrierTransportFilename.js';
 import { inspectLocalWorkspaceReferenceInventory,LOCAL_REFERENCE_MAX_TEXT_BYTES } from '../node/workspace.referenceInventory.js';
 import { readReductionRecoveryCarriers } from '../node/reduction.carrier.js';
 import { inspectPortableLineageIntegrity } from '../../lineage/lineage.integrity.plan.js';
@@ -73,7 +74,7 @@ export async function runCarrierReductionPreflightCli(parsed={},runtime={}){
   // checkpoint; nested recovery inputs are supplied for verification/apply.
   if(recovery.recoveries.length!==1){issue('draft-requires-single-source-checkpoint','');return blocked(selectedSource);}
   const primary=recovery.recoveries[0],{identity,members}=primary;
-  const locatorFor=p=>`${path.basename(identity.carrier)}::${identity.workspaceId}::${p}`;
+  const locatorFor=p=>`${canonicalCarrierFilename(path.basename(identity.carrier))}::${identity.workspaceId}::${p}`;
   // Use actual local declared Parent links and inspect their qualification.
   // No lineage inference from directory layout or filename ancestry.
   const parents=new Map(),children=new Map(),unknownParents=new Set();

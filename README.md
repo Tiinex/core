@@ -93,6 +93,24 @@ rather than inventing a second directory vocabulary.
 
 The explicit package export map exposes the shared module paths used by App. These preserve the mirrored layout, not a second implementation. `tools/tiinex-portable.mjs` remains a transitional compatibility entrypoint while dedicated CLI/Interop hosts are stabilized. See [`docs/ARCHITECTURE-BOUNDARIES.md`](docs/ARCHITECTURE-BOUNDARIES.md) for the carrier-bootstrap, schema-material and external-Interop split.
 
+### Optional Handoff Package transport copies
+
+Append `--extra-extension docx` to an otherwise qualified `handoff` or `manufacture-handoff-package` invocation (including `--carrier-mode workspace` and `--carrier-mode bootstrap`). For example, with an already qualified continuation:
+
+```sh
+node tools/tiinex-portable.mjs handoff ./workspace --output-dir ./out --extra-extension docx
+node tools/tiinex-portable.mjs orient ./out/tiinex-001-1.handoff-package.zip.docx
+```
+
+The optional output argument creates one canonical `.handoff-package.zip` and a byte-identical transport copy with the extra extension appended. It is not a document conversion or a second carrier; both destinations must fit the portable output budget, and a known divergent existing destination blocks the combined write. The default CLI receipt includes `transport.extraOutput` (full: `extraOutput`) with the copy's actual path, byte count and SHA-256, equal to the primary receipt. `transport.extraExtension` projects the proposed copy before output. Ordinary manufacture without the flag is unchanged. For the bootstrap convenience command, use `npm run bootstrap:carrier -- --output-dir ./out --extra-extension docx`.
+
+For initial orientation, `orient <received-carrier> --brief --compact` retains all qualification and navigation decisions and the exact executable/args invocations while omitting redundant shell strings and whitespace. Use the ordinary `orient` projection for both representations, or `--full` for complete diagnostics. A brief receipt is not a weaker qualification; do not dump full receipts into a response just to demonstrate grounding.
+
+A qualified Target Entry may declare the supported output adaptation under `## Portable Operation Settings`, with exactly `- Handoff Extra Extension: <extension>` and `- Handoff Extra Extension Link Label: <plain label>`. Its full exact `read-content` receipt projects `targetMethod.nextOperations`. If the Target actually applies, use these existing operation alternatives instead of generic orientation templates. The projected `--target-method <source-id>::<artifact-path>#sha256=<exact-source-sha256>` is accepted by `init-workspace`, `materialize-carried-workspace`, `qualify-return`, `prepare-return` and manufacture; it is requalified against the selected runtime's current qualified Target. Both checkpoint projections retain it and the derived `--extra-extension`; manufacture derives the extension even if the redundant flag is omitted, rejects conflicts, and exposes the bound source and link label in the transport receipt. Explicitly selected content-root flags are preserved in composed operations. No host auto-detection, method activation sidecar, arbitrary command execution, or inferred authority. A plain unbound manufacture remains generic; changing the target requires selecting its actual current source.
+
+Read operations recognize safe extra extension segments after `.handoff-package.zip` dynamically. Use the actual path; no input flag or rename is required. Only logical transport naming strips the suffix; ZIP/package verification reads the real file. Normal `.docx` files are not treated as carriers. Identical co-located aliases observed by the Node input loader are deduplicated; divergent bytes at the same observed canonical coordinate fail closed. Explicit historical recovery sets still require one unambiguous source per canonical filename. These are local byte guarantees, not proof of a host preview, download or human delivery. Host integrations can use `@tiinex/core/tooling/portable/handoff/carrierTransportFilename.js` for the shared filename recognition helper.
+
+
 Application data is a declared-data projection: parsing and exact reference resolution are not schema validation, integrity verification or authority qualification. Missing Parent evidence remains unresolved. Companion byte access belongs to registered host readers, not automatic filesystem or network permissions.
 
 

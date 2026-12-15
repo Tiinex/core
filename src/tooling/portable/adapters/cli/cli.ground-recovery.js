@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
@@ -95,6 +96,7 @@ async function readHostResultContent(target) {
 async function persistRecoveryState(target, acceptance) {
   if (!target || target === true || target === '-') return;
   const outputPath = path.resolve(String(target));
+  assertPortableOutputPath(path.basename(outputPath),{absolutePath:outputPath});
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, `${JSON.stringify(acceptance, null, 2)}\n`, 'utf8');
 }

@@ -58,3 +58,29 @@ test('multi-Workspace orientation offers optional explicit branching without rep
  assert.ok(args.includes(parsed.positionals[0]));assert.ok(args.includes('--package-sibling-index'));assert.ok(args.includes('<selected-parent-workspace-ids>'));
  assert.equal(project(core,parsed,runtime).capabilities.carrierContinuityDecision.branchWorkspaceSet,undefined);
 });
+
+test('brief exact-runtime orientation drops only duplicate shell strings and preserves exact argv and every decision/finding',()=>{
+ for(const input of [core,{...core,workspaces:[]},{...core,routes:[{state:'qualified',pointerPath:'route.trace.md',workspaceId:'domain'}]},{...core,workspaces:[ws,{...ws,id:'second'}]}]){
+  const normal=JSON.parse(JSON.stringify(project(input,parsed,runtime)));
+  const brief=JSON.parse(JSON.stringify(project(input,{...parsed,flags:{brief:true}},runtime)));
+  const count={n:0};
+  function prune(v){
+   if(!v || typeof v!=='object')return v;
+   if(Array.isArray(v))return v.map(prune);
+   const exact=typeof v.command==='string' && typeof v.cli==='string' && v.invocation?.state==='exact-runtime-entrypoint';
+   if(exact)count.n++;
+   return Object.fromEntries(Object.entries(v).filter(([k])=>!(exact&&k==='cli')).map(([k,x])=>[k,prune(x)]));
+  }
+  for(const branch of branches)assert.deepEqual(brief[branch],prune(normal[branch]),branch);
+  assert.equal(brief.operationPresentation.exactInvocationOnlyCount,count.n);
+  assert.ok(count.n>0);
+  for(const key of Object.keys(normal).filter(k=>!branches.includes(k)&&k!=='operationPresentation'))assert.deepEqual(brief[key],normal[key],key);
+  assert.ok(JSON.stringify(brief).length<JSON.stringify(normal).length);
+ }
+ const fallback=project(core,{...parsed,flags:{brief:true}},{commandPrefix:'custom-runtime'});
+ assert.equal(fallback.groundingNavigation.focusKnowledge.cli,project(core,parsed,{commandPrefix:'custom-runtime'}).groundingNavigation.focusKnowledge.cli);
+ const full=project(core,{...parsed,flags:{brief:true,full:true}},runtime);
+ assert.ok(full.groundingNavigation.focusKnowledge.cli);
+ const blocked={...core,status:'blocked',findings:[{severity:'error',code:'fixture',message:'no qualification'}]};
+ assert.deepEqual(project(blocked,{...parsed,flags:{brief:true}},runtime),project(blocked,parsed,runtime));
+});

@@ -1,3 +1,5 @@
+import { canonicalCarrierFilename } from '../../handoff/carrierTransportFilename.js';
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { mkdir, readFile, readdir, writeFile, realpath, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { inspectHandoffPackageV1 } from '../../handoff/handoffPackageV1.inspect.js';
@@ -46,9 +48,11 @@ export async function materializeGroundWorkspaceCliOutput(result = {}, input = {
   const paths = new Map();
   for (const entry of workspace.entries || []) {
     if (!safeMemberPath(entry.path, paths)) throw Error(`portable.cli.ground.workspace-path.unsafe:${entry.path}`);
+    assertPortableOutputPath(entry.path,{absolutePath:safeTarget(outputDir,entry.path)});
     const data = byteView(entry.data);
     if (data.byteLength !== entry.bytes || sha256Hex(data) !== entry.sha256) throw Error(`portable.cli.ground.workspace-entry.integrity-mismatch:${entry.path}`);
   }
+  assertPortableOutputPath('.tiinex/continuation.json',{absolutePath:path.join(outputDir,'.tiinex/continuation.json')});
   await ensureEmptyOutputDirectory(outputDir);
   let totalBytes = 0;
   for (const entry of workspace.entries || []) {
@@ -69,7 +73,7 @@ export async function materializeGroundWorkspaceCliOutput(result = {}, input = {
     version: 1,
     packageParentPath,
     packageParentSha256,
-    packageParentFilename: path.basename(packageParentPath),
+    packageParentFilename: canonicalCarrierFilename(path.basename(packageParentPath)),
     selectedRoutePointer: String(result?.authority?.route?.pointerPath || input.route || ''),
     selectedRouteId: String(result?.authority?.route?.id || ''),
     selectedHandoffPath,

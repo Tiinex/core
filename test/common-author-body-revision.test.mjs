@@ -32,7 +32,7 @@ test('short exact body revision retains metadata, Parent witness, working contin
   assert.deepEqual(parseArtifactMarkdown(now).envelope,parseArtifactMarkdown(old).envelope);assert.equal(parseArtifactMarkdown(now).title,'Improved title');assert.equal(now.split('\n---\n')[0],old.split('\n---\n')[0]);assert.equal(canonicalC14nV2SelfState(now).state,'verified');
   assert.equal(after[b.artifact.path],pre.revisionImpact.afterSha256);assert.deepEqual({...after,[b.artifact.path]:before[b.artifact.path]},before);assert.equal(JSON.parse(await f.read('.tiinex/continuation.json')).lastAuthoredPath,other.artifact.path);
   await assert.rejects(()=>f.apply(pre),/preimage-drift/);assert.deepEqual(await f.inventory(),after);
-  const same=await f.call(revised,flags);assert.equal(same.revisionImpact.state,'no-byte-change');assert.equal(same.bodyRevision.localWriteReady,true);await f.apply(same);assert.deepEqual(await f.inventory(),after);
+  const same=await f.call(revised,flags);assert.equal(same.revisionImpact.state,'no-byte-change');assert.equal(same.bodyRevision.localWriteReady,true);assert.match(same.nextAction,/No apply or new carrier is needed/);const sameResult=await f.apply(same);assert.equal(sameResult.artifact.written,false);assert.equal(sameResult.artifact.predecessor.disposition,'unchanged');assert.match(sameResult.nextAction,/retained without an artifact write/);assert.deepEqual(await f.inventory(),after);
 });
 test('body revision of Parent projects incomplete copyable review input, refuses missing or fabricated approval, and commits only reviewed descendant closure',async t=>{
   const f=await fixture(t);const a=await f.create('Owner',{'no-parent':true});const b=await f.create('Dependent',{parent:a.artifact.path});const c=await f.create('Other',{'no-parent':true});const before=await f.inventory();const flags={path:a.artifact.path,overwrite:true};
@@ -51,4 +51,20 @@ test('body revision cannot become new creation, change metadata or schema, or re
 });
 test('new local dependent after leaf preflight blocks the bound apply; no continuation or bytes lost',async t=>{
   const f=await fixture(t);const a=await f.create('Owner',{'no-parent':true});const pre=await f.call(revised,{path:a.artifact.path,overwrite:true,preflight:true});assert.equal(pre.bodyRevision.localWriteReady,true);await f.create('New dependent',{parent:a.artifact.path});await writeFile(f.body,revised);const before=await f.inventory();await assert.rejects(()=>f.apply(pre),/review-required/);assert.deepEqual(await f.inventory(),before);
+});
+
+test('body revision surfaces ordinary referring owners without converting them into Parent approval',async t=>{
+  const f=await fixture(t);const owner=await f.create('Owner',{'no-parent':true});const ref=await f.create('Referring root',{'no-parent':true});const child=await f.create('Formal child',{parent:ref.artifact.path});
+  const relative=path.posix.basename(owner.artifact.path);
+  const d=await f.call(`# Referring root\n\nSee [owner](${relative}#conditions) and [again](${relative}).\n`,{path:ref.artifact.path,overwrite:true,preflight:true});
+  // Use existing explicit review for the actual formal child, not for the link.
+  const review=d.revisionContinuation.reviewTemplate;
+  for(const g of review.groups)Object.assign(g,{semanticDisposition:'qualified-semantic-decision',semanticAuthority:'Fixture review',reason:'The actual child meaning remains applicable.'});
+  await writeFile(f.reviewPath,JSON.stringify(review));await f.apply(d,'applyReviewed',f.reviewPath);
+  const pre=await f.call(revised,{path:owner.artifact.path,overwrite:true,preflight:true});
+  assert.equal(pre.bodyRevision.localWriteReady,true);assert.equal(pre.revisionImpact.descendantCount,0);
+  assert.equal(pre.revisionImpact.bodyReferences.candidateCount,1);assert.deepEqual(pre.revisionImpact.bodyReferences.candidates.map(c=>c.path),[ref.artifact.path]);
+  assert.equal(pre.revisionImpact.bodyReferences.candidates[0].targets[0].target,owner.artifact.path);
+  assert.match(pre.revisionImpact.bodyReferences.boundary,/not Parent closure, mandatory review/);
+  const before=await f.inventory();await f.apply(pre);const after=await f.inventory();assert.equal(after[ref.artifact.path],before[ref.artifact.path]);assert.equal(after[child.artifact.path],before[child.artifact.path]);
 });

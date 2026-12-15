@@ -1,3 +1,5 @@
+import { isZipTransportPath } from '../../handoff/carrierTransportFilename.js';
+import { inspectPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
 import { lstat, realpath, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -32,7 +34,7 @@ export async function materializeCarriedWorkspace(input = {}) {
   } catch (e) { return reject('destination-parent-unavailable', String(e.code || e.message)); }
   let inspection, carrierSha256;
   try {
-    if (!/\.zip$/i.test(carrier) || !(await lstat(sourcePath)).isFile()) return reject('carrier-must-be-regular-zip');
+    if (!isZipTransportPath(carrier) || !(await lstat(sourcePath)).isFile()) return reject('carrier-must-be-regular-zip');
     carrierSha256 = await fileDigest(sourcePath);
     const material = await loadNodePortableInput([sourcePath], { maxFiles: 10000, maxTextBytes: 16 * 1024 * 1024 });
     inspection = inspectHandoffPackageV1(material);
@@ -60,6 +62,8 @@ export async function materializeCarriedWorkspace(input = {}) {
   // never silently filter an input to make a local copy appear complete.
   const paths = new Map();
   for (const e of entries) {
+    const length=inspectPortableOutputPath(e.path,{absolutePath:path.join(outputDir,...e.path.split('/'))});
+    if(length.state==='blocked') return {...reject(length.reasonCode,length.nextAction),filenamePortability:length};
     if (!safeMemberPath(e.path, paths)) return reject('workspace-member-path-unrepresentable', e.path);
     if (!(e.data instanceof Uint8Array) || e.data.byteLength !== e.bytes || sha(e.data) !== e.sha256) return reject('workspace-member-integrity-mismatch', e.path);
   }

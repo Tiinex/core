@@ -1,3 +1,6 @@
+import { resolveTargetMethod } from './cli.target-method.js';
+import { canonicalCarrierFilename, normalizeExtraExtension } from '../../handoff/carrierTransportFilename.js';
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { projectWorkspaceSnapshotContinuity } from '../../handoff/workspaceSnapshotContinuity.js';
 import { sha256Hex } from '../../../../export/package.bytes.js';
 import { access, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -48,6 +51,13 @@ export function qualifyLegacyCarrierContinuationParent(inspection = {}) {
 
 export async function prepareHandoffManufactureCliCommand(parsed = {}, runtime = {}) {
   const flags = parsed.flags || {};
+  if (parsed.repeatedFlags?.includes('extra-extension')) throw new Error('portable.handoff-carrier.extra-extension.repeated');
+  const targetMethod = resolveTargetMethod(parsed,runtime);
+  if (targetMethod) {
+    flags['extra-extension'] = targetMethod.handoff.extraExtension;
+    parsed.targetMethod = targetMethod;
+  }
+  normalizeExtraExtension(flags['extra-extension']);
   const workspaceRoot = flags.workspace || parsed.positionals?.[0] || '.';
   const carrierMode = String(flags['carrier-mode'] || 'handoff').trim().toLowerCase();
   if (!['handoff', 'workspace', 'bootstrap'].includes(carrierMode)) throw new Error(`portable.cli.handoff-carrier.carrier-mode.invalid:${carrierMode}`);
@@ -138,7 +148,7 @@ export async function prepareHandoffManufactureCliCommand(parsed = {}, runtime =
       carrierLineage = allocateHandoffCarrierMajor(requestedCarrierPrefix || provisionalLineage.prefix, allocation.nextMajorDimension, flags['major-reason'] || '', {
         dimension: provisionalLineage.parentDimension,
         packageSha256: provisionalLineage.parentPackageSha256,
-        packageFilename: path.basename(resolvedParent)
+        packageFilename: canonicalCarrierFilename(path.basename(resolvedParent))
       });
       carrierAllocation = Object.freeze({
         state: 'qualified', allocationMode: 'monotonic-prefix-major-with-parent', siblingIndex: null, childDimension: carrierLineage.dimension,
@@ -248,7 +258,8 @@ export function recipientRouteSelectorForManufacture(route = '', handoffRoutes =
   return Array.isArray(handoffRoutes) && handoffRoutes.length > 1 ? '' : String(route || '').trim();
 }
 
-export async function materializeHandoffManufactureCliOutput(result = {}, flags = {}) {
+export async function materializeHandoffManufactureCliOutput(result = {}, flags = {}, targetMethod = null) {
+  const extraExtension = normalizeExtraExtension(flags['extra-extension']);
   const carrierMode = String(result.carrierProjection?.mode || '');
   const workspaceMode = carrierMode === 'workspace';
   const bootstrapMode = carrierMode === 'bootstrap';
@@ -260,6 +271,14 @@ export async function materializeHandoffManufactureCliOutput(result = {}, flags 
     collisionInstance: flags['collision-instance'] || 1,
     carrierPrefix: flags['carrier-prefix'] || ''
   });
+  if (extraExtension && humanOutput.status === 'ready') {
+    const filename = `${humanOutput.primary.filename}.${extraExtension}`;
+    const filenamePortability = assertPortableOutputPath(filename, {kind:'carrier'});
+    humanOutput = Object.freeze({ ...humanOutput,
+      extraExtension: Object.freeze({ extension: extraExtension, filename, filenamePortability, kind: 'exact-transport-copy', canonical: false, ...(targetMethod ? {linkLabel:targetMethod.handoff.linkLabel,targetMethod} : {}) }),
+      normalEmissionBoundary: Object.freeze({ ...humanOutput.normalEmissionBoundary, allowed: Object.freeze([...(humanOutput.normalEmissionBoundary?.allowed || []), 'exact-transport-copy']) })
+    });
+  }
   const wantsWrite = Boolean(flags.output || flags['output-dir']);
   const blocked = result.status === 'blocked' || result.transportExecutable === false || Number(result.findingSummary?.counts?.error || 0) > 0;
   if (!wantsWrite || blocked) return summarizeHandoffManufactureCliOutput(result, {}, humanOutput, null);
@@ -272,16 +291,43 @@ export async function materializeHandoffManufactureCliOutput(result = {}, flags 
     throw new Error('portable.cli.handoff-carrier.output.blocked');
   }
   const target = resolveHandoffOutputPath(flags, humanOutput.primary.filename);
+  const destinationPortability=assertPortableOutputPath(humanOutput.primary.filename,{absolutePath:target,kind:'carrier'});
+  if(destinationPortability.state==='near-limit') humanOutput=Object.freeze({...humanOutput,destinationPortability});
+  const extraTarget = extraExtension ? `${target}.${extraExtension}` : '';
+  if (extraTarget) {
+    const destinationPortability = assertPortableOutputPath(path.basename(extraTarget), {absolutePath:extraTarget,kind:'carrier'});
+    humanOutput = Object.freeze({...humanOutput, extraExtension:Object.freeze({...humanOutput.extraExtension,destinationPortability})});
+  }
+  const sidecarFlag = normalizeTransportTextFlag(flags['transport-text']);
+  if (sidecarFlag) {
+    const sidecarTarget = sidecarFlag === true ? defaultSidecarPath(target) : path.resolve(String(sidecarFlag));
+    assertPortableOutputPath(path.basename(sidecarTarget),{absolutePath:sidecarTarget,kind:'carrier'});
+    if (extraTarget && sidecarTarget.toLowerCase() === extraTarget.toLowerCase()) throw new Error('portable.handoff-carrier.extra-extension.sidecar-conflict');
+  }
   const writeBundle = result.bundle;
   const packageV1 = String(writeBundle?.transportFormat || '') === 'tiinex-handoff-package-v1';
   const bytes = packageV1 ? handoffPackageV1ZipBytes(writeBundle) : portableRuntimePackageZipBuffer(writeBundle);
+  // Check both known destinations before publishing either. An OS failure or
+  // concurrent external writer is still possible; do not claim atomicity.
+  if (extraTarget) {
+    if (!packageV1) throw new Error('portable.handoff-carrier.extra-extension.package-v1-required');
+    await assertCompatibleTransportDestination(target, bytes);
+    await assertCompatibleTransportDestination(extraTarget, bytes);
+  }
   const writeReceipt = await writeExactTransportBytes(target, bytes, {
     schema: packageV1 ? 'tiinex.portable.handoff-package-v1.zip-write.v1' : 'tiinex.portable.runtime-package.zip-write.v1',
     packageId: packageV1 ? '' : String(writeBundle?.packageId || '')
   });
+  let extraOutput = null;
+  if (extraTarget) {
+    const receipt = await writeExactTransportBytes(extraTarget, bytes, {schema:'tiinex.portable.handoff-carrier-extra-extension-write.v1',authority:'none',normalEmission:true});
+    const actual = await readFile(extraTarget), primary = await readFile(target);
+    if (actual.byteLength !== writeReceipt.bytes || primary.byteLength !== writeReceipt.bytes || sha256Hex(actual) !== writeReceipt.sha256 || sha256Hex(primary) !== writeReceipt.sha256) throw new Error('portable.handoff-carrier.extra-extension.byte-identity-mismatch');
+    extraOutput = Object.freeze({...receipt, filename: path.basename(extraTarget), extension: extraExtension, canonicalFilename: path.basename(target), canonical:false, exactByteIdentity:true,...(targetMethod ? {linkLabel:targetMethod.handoff.linkLabel} : {})});
+  }
   const transportTextTarget = normalizeTransportTextFlag(flags['transport-text']);
   const transportTextReceipt = transportTextTarget ? await writeTransportTextSidecar(humanOutput, target, transportTextTarget) : null;
-  return summarizeHandoffManufactureCliOutput(result, writeReceipt, humanOutput, transportTextReceipt);
+  return summarizeHandoffManufactureCliOutput(result, writeReceipt, humanOutput, transportTextReceipt, extraOutput);
 }
 
 async function prepareWorkspaceCarrierCliCommand(flags = {}, workspaceRoot = '.', runtime = {}) {
@@ -326,7 +372,7 @@ async function prepareWorkspaceCarrierCliCommand(flags = {}, workspaceRoot = '.'
     predecessorWorkspaceSnapshots = projectQualifiedPredecessorSnapshots(parentInspection);
     if (explicitSibling !== undefined && (parentInspection.status !== 'valid' || parentInspection.carrierProjection?.mode !== 'workspace' || (parentInspection.routes || []).length !== 0)) throw new Error('portable.cli.workspace-carrier.sibling-index.requires-qualified-pointerless-parent');
     inheritedCarrierProfile = parentHandoffCarrierProfileFromBundle(parentBundle);
-    const parentLineage = parentHandoffCarrierLineageFromBundle(parentBundle, { packageSha256: '', packageFilename: path.basename(resolvedParent) });
+    const parentLineage = parentHandoffCarrierLineageFromBundle(parentBundle, { packageSha256: packageParentSha256, packageFilename: canonicalCarrierFilename(path.basename(resolvedParent)) });
     if (explicitMajor) {
       const requestedPrefix = normalizeHandoffCarrierPrefix(flags['carrier-prefix'] || parentLineage.prefix || '');
       if (!requestedPrefix) throw new Error('portable.cli.workspace-carrier.package-major.prefix-required');
@@ -340,14 +386,14 @@ async function prepareWorkspaceCarrierCliCommand(flags = {}, workspaceRoot = '.'
       carrierLineage = allocateHandoffCarrierMajor(requestedPrefix, allocation.nextMajorDimension, flags['major-reason'] || '', {
         dimension: parentLineage.dimension,
         packageSha256: parentLineage.packageSha256 || '',
-        packageFilename: path.basename(resolvedParent)
+        packageFilename: canonicalCarrierFilename(path.basename(resolvedParent))
       });
       carrierAllocation = Object.freeze({
         state: 'qualified',
         allocationMode: 'monotonic-prefix-major-with-parent',
         siblingIndex: null,
         childDimension: carrierLineage.dimension,
-        provenance: Object.freeze({ basis: 'highest-observed-prefix-major-plus-one', prefix: requestedPrefix, highestObservedMajor: allocation.highestObservedMajor, observedCount: allocation.observed.length, parentPackagePath: resolvedParent, parentDimension: parentLineage.dimension }),
+        provenance: Object.freeze({ basis: 'highest-observed-prefix-major-plus-one', prefix: requestedPrefix, highestObservedMajor: allocation.highestObservedMajor, observedCount: allocation.observed.length, parentPackagePath: resolvedParent, parentDimension: parentLineage.dimension, parentPackageSha256: packageParentSha256 }),
         boundary: allocation.boundary
       });
     } else {
@@ -461,7 +507,7 @@ function projectPredecessorMemberReview(predecessors = [], emitted = []) {
   return Object.freeze({ state, missingWorkspaceIds: Object.freeze(missing), memberRemovalWorkspaceIds: Object.freeze(losses), unreviewedRevisionWorkspaceIds: Object.freeze(unavailable), revisedWorkspaces: Object.freeze(revisions), boundary: 'Exact immediate-predecessor archive path and byte comparison only; deliberate deletion, retirement or replacement requires domain disposition, and a partial predecessor cannot establish an earlier complete recovery floor.' });
 }
 
-export function summarizeHandoffManufactureCliOutput(result = {}, writeReceipt = {}, humanOutput = null, transportTextReceipt = null) {
+export function summarizeHandoffManufactureCliOutput(result = {}, writeReceipt = {}, humanOutput = null, transportTextReceipt = null, extraOutput = null) {
   const summarizeRequirement = (item = {}) => Object.freeze({
     requirementId: String(item.requirementId || ''),
     classification: String(item.classification || ''),
@@ -566,7 +612,10 @@ export function summarizeHandoffManufactureCliOutput(result = {}, writeReceipt =
     }),
     humanOutput: humanOutput ? Object.freeze({
       status: humanOutput.status,
+      ...(humanOutput.filenamePortability ? { filenamePortability: humanOutput.filenamePortability } : {}),
+      ...(humanOutput.destinationPortability ? { destinationPortability: humanOutput.destinationPortability } : {}),
       primary: humanOutput.primary,
+      ...(humanOutput.extraExtension ? {extraExtension:humanOutput.extraExtension} : {}),
       normalInlineRouting: humanOutput.normalInlineRouting ? Object.freeze({ ...humanOutput.normalInlineRouting }) : null,
       sharedRouting: humanOutput.sharedRouting ? Object.freeze({ ...humanOutput.sharedRouting, routes: Object.freeze([...(humanOutput.sharedRouting.routes || [])].map((item) => Object.freeze({ ...item }))) }) : null,
       presentation: humanOutput.presentation ? Object.freeze({ ...humanOutput.presentation }) : null,
@@ -601,6 +650,7 @@ export function summarizeHandoffManufactureCliOutput(result = {}, writeReceipt =
     boundary: String(result.boundary || ''),
     writeReceipt: writeReceipt?.status ? writeReceipt : null,
     primaryOutput: writeReceipt?.status ? Object.freeze({ ...writeReceipt, projectedFilename: String(humanOutput?.primary?.filename || ''), selectedRoute: String(humanOutput?.primary?.workspaceRelativeHandoffPath || '') }) : null,
+    ...(extraOutput ? {extraOutput} : {}),
     transportTextSidecar: transportTextReceipt
   });
 }
@@ -635,6 +685,17 @@ async function writeTransportTextSidecar(humanOutput, packageTarget, flagValue) 
     authority: 'none',
     normalEmission: false
   });
+}
+
+async function assertCompatibleTransportDestination(target, bytes) {
+  let info;
+  try { info = await lstat(target); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  if (!info.isFile() || info.isSymbolicLink() || info.size !== bytes.byteLength || !Buffer.from(await readFile(target)).equals(Buffer.from(bytes))) {
+    const error = new Error('portable.cli.handoff-carrier.output-existing-divergent');
+    error.outputPath = target;
+    throw error;
+  }
 }
 
 async function writeExactTransportBytes(target, bytesValue, metadata = {}) {

@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { access, readFile, readdir, stat, writeFile } from 'node:fs/promises';
@@ -67,7 +68,7 @@ export async function runNodePortableCheckpointVerification(options = {}) {
     receipts: Object.freeze(receipts),
     qualification
   });
-  if (options.output) await writeFile(path.resolve(repoRoot, options.output), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+  if (options.output) { const target=path.resolve(repoRoot,options.output); assertPortableOutputPath(path.basename(target),{absolutePath:target}); await writeFile(target, `${JSON.stringify(result, null, 2)}\n`, 'utf8'); }
   return result;
 }
 

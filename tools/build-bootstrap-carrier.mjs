@@ -1,3 +1,4 @@
+import { canonicalCarrierFilename, normalizeExtraExtension } from '../src/tooling/portable/handoff/carrierTransportFilename.js';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
@@ -12,7 +13,7 @@ const SUFFIX = '.handoff-package.zip';
 export function nextBootstrapCarrierFilename(names = []) {
   let highest = 0;
   for (const name of names || []) {
-    const match = String(name || '').match(/^bootstrap-(\d+)\.handoff-package\.zip$/i);
+    const match = canonicalCarrierFilename(name || '').match(/^bootstrap-(\d+)\.handoff-package\.zip$/i);
     if (!match) continue;
     const value = Number(match[1]);
     if (Number.isSafeInteger(value) && value > highest) highest = value;
@@ -21,8 +22,9 @@ export function nextBootstrapCarrierFilename(names = []) {
   return `${PREFIX}${String(next).padStart(3, '0')}${SUFFIX}`;
 }
 
-export async function buildBootstrapCarrier({ outputDir = process.cwd() } = {}) {
+export async function buildBootstrapCarrier({ outputDir = process.cwd(), extraExtension = undefined } = {}) {
   const targetDir = path.resolve(String(outputDir || process.cwd()));
+  const extension = normalizeExtraExtension(extraExtension);
   const filename = nextBootstrapCarrierFilename(await readdir(targetDir));
   const cli = path.join(ROOT, 'tools', 'tiinex-portable.mjs');
   const args = [
@@ -32,6 +34,7 @@ export async function buildBootstrapCarrier({ outputDir = process.cwd() } = {}) 
     '--carrier-mode', 'bootstrap',
     '--projected-filename', filename,
     '--output-dir', targetDir,
+    ...(extension ? ['--extra-extension', extension] : []),
     '--compact'
   ];
   const result = await run(process.execPath, args, { cwd: ROOT });
@@ -46,7 +49,10 @@ export async function buildBootstrapCarrier({ outputDir = process.cwd() } = {}) 
   const bytes = await readFile(outputPath);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   if (receipt.primaryOutput.sha256 !== sha256 || receipt.primaryOutput.bytes !== bytes.byteLength || receipt.primaryOutput.projectedFilename !== filename || receipt.humanOutput.primary?.filename !== filename) throw new Error('tiinex.bootstrap-carrier.output.byte-identity-mismatch');
+  const extraOutput = extension ? receipt.extraOutput : null;
+  if (extension && (!extraOutput?.exactByteIdentity || extraOutput.canonicalFilename !== filename || extraOutput.path !== `${outputPath}.${extension}` || extraOutput.bytes !== bytes.byteLength || extraOutput.sha256 !== sha256)) throw new Error('tiinex.bootstrap-carrier.extra-extension.identity-mismatch');
   return Object.freeze({
+    ...(extraOutput ? {extraOutput} : {}),
     schema: 'tiinex.bootstrap-carrier-export.v1',
     status: 'ready',
     output: outputPath,
@@ -73,6 +79,7 @@ export function formatBootstrapCarrierHuman(result = {}) {
     'Bootstrap Handoff Package ready',
     '',
     `Output: ${output}`,
+    ...(result.extraOutput ? [`Exact transport copy: ${result.extraOutput.path}`] : []),
     '',
     'Transport text:',
     transportText
@@ -84,6 +91,7 @@ function parseArgs(values = []) {
   for (let i = 0; i < values.length; i += 1) {
     const value = String(values[i] || '');
     if (value === '--output-dir') { out.outputDir = String(values[++i] || ''); continue; }
+    if (value === '--extra-extension') { if (out.extraExtension !== undefined) throw new Error('tiinex.bootstrap-carrier.extra-extension.repeated'); out.extraExtension = String(values[++i] || ''); normalizeExtraExtension(out.extraExtension); continue; }
     if (value === '--json') { out.json = true; continue; }
     throw new Error(`tiinex.bootstrap-carrier.argument.unsupported:${value}`);
   }

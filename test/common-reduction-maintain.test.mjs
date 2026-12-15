@@ -184,3 +184,11 @@ Fixture comparison only.
  const staleMaterial=normalizePortableInput({files:await Promise.all([f.owner,stale].map(async p=>({path:p,content:await f.read(p)})))});
  const staleParent=projectReductionComposition({reduction:stale,carrierRecords:[...a.records,...c.records],immutableSources:[...a.immutableSources,...c.immutableSources]},staleMaterial);assert.equal(staleParent.state,'unresolved');assert.ok(staleParent.missingEvidence.some(i=>i.detail.includes('historical-reduction-parent-integrity-unqualified')));
 });
+
+ test('alias-only carrier supports canonical Reduction coordinates and destructive apply',async t=>{
+ const f=await fixture(t);const alias=f.carrier+'.docx';await writeFile(alias,await readFile(f.carrier));await rm(f.carrier);
+ const {runCarrierReductionPreflightCli}=await import('../src/tooling/portable/adapters/cli/cli.reduction-carrier.js');
+ const read=await runCarrierReductionPreflightCli({positionals:[f.root],flags:{reduction:f.reduction,'recovery-carrier':alias,'workspace-id':'subject'}},runtime);assert.equal(read.status,'projection-qualified',JSON.stringify(read.findings));
+ const pre=await f.run(f.request,{'recovery-carrier':alias});assert.equal(pre.status,'qualified-preflight',JSON.stringify(pre.findings));assert.equal(pre.reduction.sourceRecovery.carrier,alias);
+ const applied=await f.apply(pre);assert.equal(applied.status,'qualified',JSON.stringify(applied.findings));assert.equal(applied.summary.removed,2);
+});

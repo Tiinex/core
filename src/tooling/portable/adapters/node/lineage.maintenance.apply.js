@@ -1,3 +1,4 @@
+import { inspectPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import path from 'node:path';
 import { access, lstat, mkdir, readFile, rename } from 'node:fs/promises';
 import { stableFingerprintBytes, sha256Hex, utf8Bytes } from '../../../../export/package.bytes.js';
@@ -218,6 +219,10 @@ async function qualifyTargetCollisions(plan, roots, findings) {
     if (!change.pathChanged && !change.bytesChanged) continue;
     const root = roots.get(String(change.workspaceId));
     const target = safeJoin(root, change.toPath);
+    if (change.pathChanged || change.kind === 'artifact-create') {
+      const length = inspectPortableOutputPath(change.toPath,{absolutePath:target,kind:'lineage'});
+      if(length.state==='blocked') { findings.push(finding('error',`portable.output-path.${length.reasonCode}`,length.nextAction,{path:change.toPath,filenamePortability:length})); continue; }
+    }
     const key = `${change.workspaceId}::${change.toPath}`;
     if (!fromKeys.has(key) && await exists(target)) findings.push(finding('error', 'lineage-maintenance.apply.target-collision', `Projected target already exists outside the input plan: ${key}`, { workspaceId: change.workspaceId, path: change.toPath }));
   }

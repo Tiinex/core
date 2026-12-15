@@ -1,3 +1,4 @@
+import { inspectPortableOutputPath, assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArtifactMarkdown } from '../../../../artifacts/artifact.parse.js';
@@ -25,6 +26,7 @@ import { inspectPendingLocalTransaction } from '../node/lineage.maintenance.tran
 import { discoverWorkspaceArtifactCandidates } from '../node/workspaceArtifact.discovery.js';
 import { inspectPortableLineageIntegrity } from '../../lineage/lineage.integrity.plan.js';
 import { projectPortableCliOperation } from './cli.invocation.js';
+import { projectBodyReferenceCandidates } from '../../lineage/asset.reference-rebind.js';
 import { projectPortableEditorAssistance } from '../../editor/editor.assistance.js';
 
 const STATE_RELATIVE_PATH = '.tiinex/continuation.json';
@@ -96,7 +98,19 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
   for (const key of ['expected-before-sha256','expected-after-sha256']) {
     if (Object.hasOwn(flags,key) && (!bodyOnlyRevision || typeof flags[key] !== 'string' || !/^[a-f0-9]{64}$/.test(flags[key]))) throw Error(`portable.cli.author.body-revision.invalid-binding:${key}`);
   }
-  const exactPredecessor = requestedArtifactRelativePath ? await readAuthorSnapshot(workspaceRoot, requestedArtifactRelativePath) : null;
+  if (requestedArtifactRelativePath && !flags.overwrite) {
+    const portability = inspectPortableOutputPath(requestedArtifactRelativePath, {absolutePath:safeWorkspaceTarget(workspaceRoot,requestedArtifactRelativePath),kind:'lineage'});
+    if (portability.state === 'blocked') return blockedAuthorPath(workspaceRoot, requestedArtifactRelativePath, portability);
+  }
+  let exactPredecessor = null;
+  if (requestedArtifactRelativePath) {
+    try { exactPredecessor = await readAuthorSnapshot(workspaceRoot, requestedArtifactRelativePath); }
+    catch (error) {
+      const portability = inspectPortableOutputPath(requestedArtifactRelativePath,{absolutePath:safeWorkspaceTarget(workspaceRoot,requestedArtifactRelativePath),kind:'lineage'});
+      if (error?.code === 'ENAMETOOLONG' && portability.state === 'blocked') return blockedAuthorPath(workspaceRoot,requestedArtifactRelativePath,portability);
+      throw error;
+    }
+  }
   if (exactPredecessor?.bytes != null && !flags.overwrite) throw Error(`portable.cli.author.path.exists:${requestedArtifactRelativePath}`);
   const retained = bodyOnlyRevision ? qualifyBodyRevisionPredecessor(exactPredecessor) : null;
   if (flags['expected-before-sha256'] && flags['expected-before-sha256'] !== sha256Hex(exactPredecessor.bytes)) throw Error('portable.cli.author.body-revision.preimage-drift');
@@ -142,6 +156,14 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
   const parentPath = parentReference ? (parentSource ? path.resolve(parentSource) : safeWorkspaceTarget(workspaceRoot, parentReference)) : '';
   const artifactRelativePath = requestedArtifactRelativePath || await allocateArtifactRelativePath({ workspaceRoot, targetDirectory, parentRelativePath: parentReference, schemaId, title });
   const artifactPath = safeWorkspaceTarget(workspaceRoot, artifactRelativePath);
+  const filenamePortability = inspectPortableOutputPath(artifactRelativePath, {absolutePath:artifactPath,kind:'lineage'});
+  if ((!exactPredecessor || exactPredecessor.bytes === null) && filenamePortability.state === 'blocked') {
+    const directory = path.posix.dirname(artifactRelativePath);
+    const existingPaths = await directoryArtifactPaths(workspaceRoot,directory);
+    const majorPath = allocateDirectoryArtifactPath({targetDirectory:directory,targetId:schemaId,targetLabel:labelFromSchemaId(schemaId),title},{existingPaths}).path;
+    const majorPortability = inspectPortableOutputPath(majorPath,{absolutePath:safeWorkspaceTarget(workspaceRoot,majorPath),kind:'lineage'});
+    return blockedAuthorPath(workspaceRoot,artifactRelativePath,filenamePortability,majorPortability.state==='blocked'?null:{path:majorPath,parentPath:parentReference,requiresNewPreflight:true});
+  }
   if (Object.hasOwn(flags, 'expected-absolute-path')) {
     const expected = flags['expected-absolute-path'];
     if (typeof expected !== 'string' || !path.isAbsolute(expected) || path.normalize(expected) !== artifactPath)
@@ -317,6 +339,7 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
       operation: 'author',
       workspaceRoot,
       status: 'qualified-preflight',
+      ...(filenamePortability.state === 'near-limit' ? { filenamePortability } : {}),
       artifact: Object.freeze({ path: artifactRelativePath, absolutePath: artifactPath, schemaId, written: false, predecessor: predecessorReceipt, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, preflight: true }),
       qualification: Object.freeze({ audit: audit.status, stage: stage.status, exportReady: Boolean(stage?.stagedArtifact?.qualification?.exportReady) }),
       findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
@@ -344,13 +367,13 @@ export async function runCommonAuthorCli(parsed = {}, runtime = {}) {
     operation: 'author',
     workspaceRoot,
     status: 'qualified',
-    artifact: Object.freeze({ path: artifactRelativePath, absolutePath: artifactPath, schemaId, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, written: true, predecessor: Object.freeze({ present: predecessor.bytes !== null, disposition: predecessor.bytes === null ? 'created' : predecessor.bytes.equals(Buffer.from(markdown, 'utf8')) ? 'unchanged' : 'replaced' }) }),
+    artifact: Object.freeze({ path: artifactRelativePath, absolutePath: artifactPath, schemaId, parentPath: parentReference, parentSource: parentSource || '', parentReference: parentPublishedReference || '', parentSchemaReferenceAuthority: projectHistoricalParentReferenceAuthority(parentRecord), selfIntegrity: selfIntegrity.state, written: predecessor.bytes === null || !predecessor.bytes.equals(Buffer.from(markdown, 'utf8')), predecessor: Object.freeze({ present: predecessor.bytes !== null, disposition: predecessor.bytes === null ? 'created' : predecessor.bytes.equals(Buffer.from(markdown, 'utf8')) ? 'unchanged' : 'replaced' }) }),
     qualification: Object.freeze({ audit: audit.status, stage: stage.status, exportReady: Boolean(stage?.stagedArtifact?.qualification?.exportReady) }),
     findingSummary: mergeFindingSummaries(audit?.findingSummary, stage?.findingSummary),
     ...(revisionImpact ? { revisionImpact } : {}),
     ...(bodyOnlyRevision ? { bodyRevision: { mode:'exact-existing-body', metadata:'retained', continuationState:'preserved', localWriteReady:true } } : {}),
     ...(reviewedRevision ? { revisionReview: { state: 'committed-reviewed-local-closure', ...reviewedRevision.receipt } } : {}),
-    nextAction: reviewedRevision ? 'The explicitly reviewed local Parent closure was committed in one recoverable transaction. Re-inspect actual lineage and semantic dependencies before delivery; no external closure or semantic acceptance is inferred.' : bodyOnlyRevision ? 'The exact body revision retained the original metadata and working continuation. Re-read the owner and check related semantic dependencies before delivery; this is not complete semantic closure.' : revisionImpact && revisionImpact.state !== 'no-byte-change'
+    nextAction: bodyOnlyRevision && revisionImpact?.state === 'no-byte-change' ? 'The existing artifact and working continuation were retained without an artifact write. No further apply or new carrier is needed solely for this unchanged body. Continue actual remaining work or finish the adequate scope; no semantic acceptance is inferred.' : reviewedRevision ? 'The explicitly reviewed local Parent closure was committed in one recoverable transaction. Re-inspect actual lineage and semantic dependencies before delivery; no external closure or semantic acceptance is inferred.' : bodyOnlyRevision ? 'The exact body revision retained the original metadata and working continuation. Re-read the owner and check related semantic dependencies before delivery; this is not complete semantic closure.' : revisionImpact && revisionImpact.state !== 'no-byte-change'
       ? 'Existing artifact revised. Review the projected local impact and re-inspect actual affected lineage before delivery. No descendant was rewritten or semantically approved.'
       : schemaId === 'tiinex.handoff.v1'
       ? `Run handoff ${workspaceRoot} to manufacture the canonical full-source return; the Handoff path and received parent carrier are already carried forward.`
@@ -416,7 +439,11 @@ function projectRevisionContinuation({ runtime, flags, workspaceRoot, artifactRe
   }
   if (bodyOnlyRevision) {
     args.push('--expected-before-sha256',revisionImpact.beforeSha256,'--expected-after-sha256',revisionImpact.afterSha256);
-    if (revisionImpact.state === 'no-byte-change' || bodyScopeComplete && revisionImpact.state === 'no-loaded-parent-descendant-impact') return Object.freeze({state:'exact-body-revision-proposed',apply:projectPortableCliOperation(runtime,'author',args),nextAction:'Review the actual body delta and semantic dependencies. If justified, use revisionContinuation.apply; the exact predecessor and candidate hashes are bound and the local scope is rechecked. The existing metadata and working continuation are retained.',boundary});
+    // The exact existing body is already the candidate. Keep the optional
+    // bound invocation for callers that explicitly want a recheck, but do
+    // not direct the actor to perform a redundant mutation/checkpoint.
+    if (revisionImpact.state === 'no-byte-change') return Object.freeze({state:'exact-body-revision-proposed',apply:projectPortableCliOperation(runtime,'author',args),nextAction:'No byte change: retain the existing artifact and working continuation. No apply or new carrier is needed solely for this unchanged body. If the knowledge is adequate for the intended scope, finish that work; otherwise continue only the actual remaining work. This does not establish semantic adequacy.',boundary});
+    if (bodyScopeComplete && revisionImpact.state === 'no-loaded-parent-descendant-impact') return Object.freeze({state:'exact-body-revision-proposed',apply:projectPortableCliOperation(runtime,'author',args),nextAction:'Review the actual body delta and semantic dependencies. If justified, use revisionContinuation.apply; the exact predecessor and candidate hashes are bound and the local scope is rechecked. The existing metadata and working continuation are retained.',boundary});
   }
   if (plan?.state !== 'review-required' || bodyOnlyRevision && !bodyScopeComplete) return Object.freeze({ state: 'inspect-before-revision', nextAction: 'No reviewed local closure is qualified. Inspect revisionImpact.nextOperations and the reported reason; resolve actual ownership, dependencies and continuity before choosing an appropriate mutation. Artifact preflight is not delivery readiness.', boundary });
   if (plan.detailTruncated && !reviewedRevision) return Object.freeze({ state:'full-review-plan-required', planSha256:plan.planSha256,
@@ -461,12 +488,13 @@ async function projectAuthorRevisionImpact({ workspaceRoot, artifactRelativePath
     const descendants = selected.downstreamDescendants.map(d => ({path: d.path, depth: d.depth}));
     const closure = projectReviewedClosure({ source, discovered, before, after, selected, old, markdown, artifactRelativePath, scopeSha256, beforeSha256, afterSha256 });
     const max = full ? Infinity : 40;
+    const bodyReferences = projectBodyReferenceCandidates({members:files.map(f=>[f.path,f.content]),targets:[artifactRelativePath],max,coverage:'discovered-local-trace-bodies'});
     const closureReceipt = closure.plan ? { ...closure.plan, descendants: closure.plan.descendants.slice(0,max), detailTruncated: closure.plan.descendants.length > max } : { state: 'unavailable', reason: closure.reason };
     return { plan: closure.plan, replacements: closure.replacements, scopeSha256, bodyScopeComplete:Boolean(source && discovered.scannedTraceFiles === discovered.files.length && selected.state === 'healthy' && after.artifacts.find(a=>a.path===artifactRelativePath)?.state === 'healthy'), receipt: Object.freeze({ state: changed.length || descendants.length ? 'review-required' : 'no-loaded-parent-descendant-impact', beforeSha256, afterSha256,
       coverage: 'bounded-local-topics-candidates', scannedTraceFiles: discovered.scannedTraceFiles, inspectedArtifacts: before.artifacts.length,
       affectedCount: changed.length, descendantCount: descendants.length,
       affected: changed.slice(0, max), descendants: descendants.slice(0, max), detailTruncated: changed.length > max || descendants.length > max,
-      closureReview: closureReceipt, nextOperations: actions, boundary }) };
+      closureReview: closureReceipt, bodyReferences, nextOperations: actions, boundary }) };
   } catch (error) {
     return { receipt: Object.freeze({ state: 'unavailable', reason: String(error?.message || error), beforeSha256, afterSha256, nextOperations: actions, boundary }) };
   }
@@ -840,8 +868,14 @@ function durableRuntimeSchemaTarget(source = {}, materialIdentity = {}, runtimeS
   return '';
 }
 
+function blockedAuthorPath(workspaceRoot, candidate, filenamePortability, majorCandidate = null) {
+  const nextAction = majorCandidate ? `The proposed filename cannot be created. Re-run author with --path ${majorCandidate.path} instead of --directory, retaining the actual Parent and other source inputs; use --preflight and qualify every related asset at the new dimension. This candidate is not a reservation or a semantic root.` : filenamePortability.nextAction;
+  return Object.freeze({schema:'tiinex.portable.common-author.result.v1',operation:'author',workspaceRoot,status:'blocked',artifact:{path:candidate,written:false},filenamePortability,...(majorCandidate?{majorCandidate}:{}),nextAction,findings:[{severity:'error',code:`portable.output-path.${filenamePortability.reasonCode}`,message:nextAction}],findingSummary:{counts:{error:1,warning:0,total:1}}});
+}
+
 async function allocateArtifactRelativePath({ workspaceRoot, targetDirectory, parentRelativePath, schemaId, title } = {}) {
   const directory = normalizeWorkspaceRelativePath(targetDirectory || (parentRelativePath ? path.posix.dirname(parentRelativePath) : '.topics')) || '.topics';
+  assertPortableOutputPath(directory,{absolutePath:safeWorkspaceDirectory(workspaceRoot,directory),kind:'lineage'});
   const existingPaths = await directoryArtifactPaths(workspaceRoot, directory);
   const allocation = parentRelativePath
     ? allocateContinuationPath({ parentRecord: { path: parentRelativePath }, targetId: schemaId, targetLabel: labelFromSchemaId(schemaId), title }, { targetDirectory: directory, existingPaths })

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { nativeEntryMarkdown, nativeEntryByName, nativeEntryContentSource } from './helpers/native-entry-fixtures.mjs';
+import { targetEntryFixture, operationTargetFixture, settingsSection } from './helpers/target-entry-fixtures.mjs';
 import { currentSchemaMarkdown } from './helpers/current-schema-targets.mjs';
 import { projectPortableEntryCatalog } from '../src/tooling/portable/entry/entry.catalog.js';
 import { canonicalC14nV2SelfState, sealC14nV2Self } from '../src/integrity/integrity.c14nV2.js';
@@ -33,24 +34,6 @@ function sessionEntryWithGrounding({ schemaId = 'tiinex.entry.session.v1', canon
     .replace('- Canonical Identifier: tiinex.core.entry.start.v1\n', `- Canonical Identifier: ${canonicalIdentifier}\n`)
     .replace('- Human Label: Start\n', '- Human Label: Grounded Session\n')
     .replace('\n## Interpretation Limits\n', `\n## Grounding Material\n\n- Ownership boundary\n  - Reference: https://example.invalid/ownership\n  - Purpose: Establish which domain owns the relevant capability before session work begins.\n\n- Participant preference\n  - Reference: https://example.invalid/participant\n  - Purpose: Establish participant-facing presentation preferences without granting participant authority.\n\n## Interpretation Limits\n`)
-    .replace(/  - Value:[^\n]*/, '  - Value: ');
-  const sealed = sealC14nV2Self(markdown);
-  assert.equal(sealed.state, 'sealed');
-  return `${sealed.markdown}\n`;
-}
-
-function targetEntryFixture({ label = 'Example Web', canonicalIdentifier = 'example.entry.target.web.v1', targetIdentifier = 'example.web' } = {}) {
-  const source = nativeEntryByName('start');
-  assert.ok(source);
-  let markdown = source
-    .replace(/  - Current Schema: \[tiinex\.entry\.session\.v1\]\([^\n]+\)\n/, '  - Current Schema: [tiinex.entry.target.v1](tiinex.entry.target.v1.schema.md)\n')
-    .replace('# Start\n', `# ${label}\n`)
-    .replace('- Name: Start\n', `- Name: ${label}\n`)
-    .replace('- Canonical Identifier: tiinex.core.entry.start.v1\n', `- Canonical Identifier: ${canonicalIdentifier}\n`)
-    .replace('- Entry Family: tiinex.guided-entry.native.v1\n', '- Entry Family: example.target-entry.v1\n')
-    .replace('- Human Label: Start\n', `- Human Label: ${label}\n`)
-    .replace('- Purpose: Establish an initial qualified working orientation from the available carried material before substantive work begins.\n', '- Purpose: Augment a purpose Entry with one example web execution environment.\n')
-    .replace('\n## Interpretation Limits\n', `\n## Target Identity\n\n- Target Handle: example-web\n- Target Kind: interactive-web-host\n- Canonical Target Identifier: ${targetIdentifier}\n- Provider: Example\n- Host: Example Web\n- Human Label: ${label}\n\n## Target Capabilities\n\n- Provides: file upload, conversation branching\n- Limitations: finite context, host-local state\n\n## Target Compatibility\n\n- Compatible Entry Families: tiinex.guided-entry.native.v1\n- Compatibility Notes: Example compatibility restriction for discovery tests.\n\n## Target Material\n\n- Example host guidance\n  - Reference: https://example.invalid/process\n  - Purpose: Supply host-specific continuity guidance.\n\n## Interpretation Limits\n`)
     .replace(/  - Value:[^\n]*/, '  - Value: ');
   const sealed = sealC14nV2Self(markdown);
   assert.equal(sealed.state, 'sealed');
@@ -272,4 +255,54 @@ test('a forged content-source Parent digest cannot conceal an older qualified En
   const entries = [[parentPath, parent], [childPath, `${sealed.markdown}\n`]].map(([sourcePath, markdown]) => ({ surface: '.entries', sourcePath, data: new TextEncoder().encode(markdown) }));
   const catalog = projectPortableEntryCatalog({ contentSources: [{ ...source, entries: [...source.entries, ...entries] }] });
   assert.deepEqual(catalog.entries.filter((entry) => entry.name === 'Example').map((entry) => entry.version), ['2','1']);
+});
+
+// Operation composition uses only an exact, current, qualified Target source.
+// A different synthetic host deliberately uses another suffix and label.
+import { mkdtemp, rm, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { projectTargetMethodRead, resolveTargetMethod } from '../src/tooling/portable/adapters/cli/cli.target-method.js';
+import { runCommonWorkspaceInitCli } from '../src/tooling/portable/adapters/cli/cli.workspace-init.js';
+test('exact Target read projects a host-neutral composed path through both initialization checkpoint alternatives', async t=>{
+  const {runtime,read,binding}=operationTargetFixture();
+  const projected=projectTargetMethodRead(read,runtime,{'content-roots':'/qualified/roots'});
+  assert.equal(projected.targetMethod.state,'qualified-operation-settings');
+  assert.ok(Object.keys(projected).indexOf('targetMethod')<Object.keys(projected).indexOf('content'));
+  assert.equal(projected.targetMethod.handoff.extraExtension,'preview');
+  assert.equal(projected.targetMethod.handoff.linkLabel,'Alternative Preview (ZIP bytes)');
+  assert.equal(projected.targetMethod.binding,binding);
+  for(const name of ['initWorkspace','materializeWorkspace','qualifyReturn','prepareQualifiedReturn','checkpointIndependent','checkpointContinue','bootstrap']) {
+    const args=projected.targetMethod.nextOperations[name].invocation.args;
+    assert.equal(args[args.indexOf('--target-method')+1],binding);
+    assert.equal(args[args.indexOf('--content-roots')+1],'/qualified/roots');
+  }
+  const root=await mkdtemp(join(tmpdir(),'tiinex-target-compose-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const result=await runCommonWorkspaceInitCli({positionals:[root],flags:{'workspace-id':'example','title':'Example','target-method':binding}},runtime);
+  assert.equal(result.status,'ready');
+  for(const op of [result.nextOperations.checkpointIndependent,result.nextOperations.checkpointContinue]) {
+    const args=op.invocation.args;
+    assert.equal(args[args.indexOf('--target-method')+1],binding);
+    assert.equal(args[args.indexOf('--extra-extension')+1],'preview');
+  }
+  assert.equal(result.nextOperations.receiptBindings.checkpoint.extraOutputLabel,'Alternative Preview (ZIP bytes)');
+  assert.equal(resolveTargetMethod({flags:{}},runtime),null);
+  const generic=await runCommonWorkspaceInitCli({positionals:[join(root,'generic')],flags:{'workspace-id':'generic','title':'Generic'}},runtime);
+  assert.equal(generic.nextOperations.targetMethod,undefined);
+  assert.ok(!generic.nextOperations.checkpointIndependent.invocation.args.includes('--extra-extension'));
+});
+test('Target method refuses stale, malformed, contradictory and purpose-only declarations before a local write',async t=>{
+  const {runtime,read,binding}=operationTargetFixture();
+  const root=await mkdtemp(join(tmpdir(),'tiinex-target-block-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  for(const flags of [{'target-method':binding.replace(/.$/,binding.endsWith('0')?'1':'0')},{'target-method':true},{'target-method':binding,'extra-extension':'docx'}]) {
+    await assert.rejects(runCommonWorkspaceInitCli({positionals:[join(root,'not-created')],flags},runtime),/portable.target-method/);
+  }
+  assert.deepEqual(await readdir(root),[]);
+  assert.throws(()=>resolveTargetMethod({flags:{'target-method':binding},repeatedFlags:['target-method']},runtime),/repeated/);
+  for(const fixture of [operationTargetFixture({purpose:true}),operationTargetFixture({extra:settingsSection}),operationTargetFixture({declaration:settingsSection.replace('preview','--output')}),operationTargetFixture({declaration:settingsSection.replace('Alternative Preview (ZIP bytes)','[untrusted](https://example.invalid)')})]) {
+    const r=projectTargetMethodRead(fixture.read,fixture.runtime);
+    assert.equal(r.status,'ready');assert.equal(r.targetMethod.state,'unavailable');
+    assert.throws(()=>resolveTargetMethod({flags:{'target-method':fixture.binding}},fixture.runtime),/portable\.(target-method|handoff-carrier)/);
+  }
+  assert.equal(projectTargetMethodRead({...read,content:read.content.replace('Alternative Preview','Tampered Preview')},runtime).targetMethod.state,'unavailable');
 });

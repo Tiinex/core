@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../workspaces/path.portability.js';
 import { inspectExportPackageBundle } from './package.builder.js';
 import { packageFileByteView, crc32Bytes } from './package.bytes.js';
 import { inspectTreeExportBundle } from './tree.bundle.js';
@@ -31,6 +32,7 @@ export function exportTreeZipBlob(bundle = {}) {
 }
 
 function storedZip(entries) {
+  for (const entry of entries) assertPortableOutputPath(entry.name);
   const localParts = [];
   const centralParts = [];
   let offset = 0;

@@ -1,3 +1,4 @@
+import { inspectPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -91,6 +92,8 @@ export async function inspectPortableCrossWorkspaceStandaloneTransfer(input={}) 
   const dimension=[...prefix.slice(0,-1),String(n).padStart(prefix.at(-1).length,'0')].join('-');
   if(used.has(dimension))return fail('dimension-collision','A numeric target coordinate is occupied.');
   const toPath=path.posix.join(destDir,`${dimension}-${selected[1]}`);
+  const length=inspectPortableOutputPath(toPath,{absolutePath:location(target.workspaceRoot,toPath),kind:'lineage'});
+  if(length.state==='blocked')return {...fail(length.reasonCode,length.nextAction),filenamePortability:length};
   if(await exists(location(target.workspaceRoot,toPath)))return fail('target-collision','Target file already exists.');
   const move={sourceWorkspaceId:srcId,fromPath:op.selectedPath,targetWorkspaceId:dstId,toPath,
     bytesSha256:sha256Hex(utf8Bytes(sourceText)),sourceFingerprint:stableFingerprintBytes(utf8Bytes(sourceText)),bytes:sourceText.length};

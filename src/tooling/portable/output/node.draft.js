@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../workspaces/path.portability.js';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,6 +8,7 @@ export const PORTABLE_DRAFT_WRITE_RECEIPT_SCHEMA_ID = 'tiinex.portable.draft-wri
 export async function writePortableLocalDraftFile(result = {}, outputPath = '', options = {}) {
   const target = path.resolve(String(outputPath || '').trim());
   if (!String(outputPath || '').trim()) throw new Error('portable.draft-output.path.required');
+  assertPortableOutputPath(path.basename(target),{absolutePath:target,kind:'lineage'});
   if (result?.status !== 'created-clean') throw new Error(`portable.draft-output.not-clean:${result?.status || 'unknown'}`);
   if (!result?.draft?.markdown) throw new Error('portable.draft-output.markdown.required');
   if (result?.validation?.status !== 'clean') throw new Error(`portable.draft-output.validation-not-clean:${result?.validation?.status || 'unknown'}`);

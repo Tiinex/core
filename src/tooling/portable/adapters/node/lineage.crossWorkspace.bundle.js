@@ -1,3 +1,4 @@
+import { inspectPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import path from 'node:path';
 import os from 'node:os';
 import {randomUUID} from 'node:crypto';
@@ -92,7 +93,7 @@ export async function inspectPortableCrossWorkspaceAssetBundle(input={}){
  if(canonicalC14nV2SelfState(output).state!=='verified')return fail('output-self-invalid','Sealed output not verified.');
  moves.unshift({kind:'artifact',fromPath:artifactPath,toPath:ownerTo,
   sourceSha256:sha256Hex(utf8Bytes(sourceMarkdown)),outputSha256:sha256Hex(utf8Bytes(output)),outputMarkdown:output});
- for(const m of moves){await safeComponents(src.workspaceRoot,m.fromPath);await safeComponents(dst.workspaceRoot,m.toPath);
+ for(const m of moves){const length=inspectPortableOutputPath(m.toPath,{absolutePath:loc(dst.workspaceRoot,m.toPath),kind:'lineage'});if(length.state==='blocked')return {...fail(length.reasonCode,length.nextAction),filenamePortability:length};await safeComponents(src.workspaceRoot,m.fromPath);await safeComponents(dst.workspaceRoot,m.toPath);
   if(await exists(loc(dst.workspaceRoot,m.toPath)))return fail('destination-collision',`Target exists: ${m.toPath}`);}
  const result={schema:CROSS_WORKSPACE_BUNDLE_SCHEMA,status:'ready',executable:true,inspection,operation:op,
   sourceWorkspace:{workspaceId:src.workspaceId,workspaceRoot:path.resolve(src.workspaceRoot)},

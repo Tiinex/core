@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { parseArtifactMarkdown } from '../../../artifacts/artifact.parse.js';
 import { stableFingerprintBytes, utf8Bytes } from '../../../export/package.bytes.js';
 import { canonicalC14nV2SelfState, sealC14nV2Self } from '../../../integrity/integrity.c14nV2.js';
 
@@ -77,4 +78,25 @@ export function inspectLocalMarkdownReferences({markdown='', sourcePath=''}) {
   for(const m of text.matchAll(/^ {0,3}\[[^\]\r\n]+\]:\s*(<[^>\r\n]+>|[^\s\r\n]+)(?:\s+.*)?$/gm))add(m[1],'markdown-definition');
   for(const m of text.matchAll(/\b(?:href|src)\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s>]+))/gi))add(m[1]||m[2]||m[3],'html-attribute');
   return refs;
+}
+
+// Navigation candidates only: ordinary body links may express use, history,
+// comparison or context rather than a formal Parent or semantic dependency.
+// Do not include envelope/integrity witnesses as a second review obligation.
+export function projectBodyReferenceCandidates({ members, targets, max=20, coverage }) {
+  const selected=new Set(targets), rows=[];
+  if(!selected.size)return null;
+  for(const [sourcePath,content] of members){
+    if(!/\.(?:md|markdown)$/i.test(sourcePath))continue;
+    const markdown=sourcePath.endsWith('.trace.md')?parseArtifactMarkdown(content).body.text:content;
+    const refs=inspectLocalMarkdownReferences({markdown,sourcePath});
+    const matches=new Map();
+    for(const ref of refs){
+      if(ref.target===sourcePath || !selected.has(ref.target))continue;
+      if(!matches.has(ref.target))matches.set(ref.target,{target:ref.target,locator:ref.locator,kind:ref.kind});
+    }
+    if(matches.size)rows.push({path:sourcePath,targets:[...matches.values()].sort((a,b)=>a.target.localeCompare(b.target))});
+  }
+  rows.sort((a,b)=>a.path.localeCompare(b.path));
+  return {coverage,candidateCount:rows.length,candidates:rows.slice(0,max),detailTruncated:rows.length>max,boundary:'Ordinary local Markdown body-reference candidates, not Parent closure, mandatory review, or complete dependency coverage. Inspect relevant actual meaning; a historical reference may need no change, and unlinked or external dependencies can still matter. No automatic rebind or write.'};
 }

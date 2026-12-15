@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { mkdir, readFile, lstat, rename, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -13,6 +14,7 @@ async function ensureSafeTarget(workspace, target) {
   if (parts.length !== 3 || parts[0]!=='.github' || parts[1]!=='agents') throw new Error('agent-sync.target-outside-agent-directory');
   const targetPath=path.resolve(root,...parts);
   if (!targetPath.startsWith(root+path.sep)) throw new Error('agent-sync.target-outside-workspace');
+  assertPortableOutputPath(target,{absolutePath:targetPath});
   for (const candidate of [root, path.join(root,'.github'),path.join(root,'.github','agents'),targetPath]) {
     try { const stat = await lstat(candidate); if (stat.isSymbolicLink()) throw new Error('agent-sync.symlink-denied'); if (candidate !== targetPath && !stat.isDirectory()) throw new Error('agent-sync.parent-not-directory'); if (candidate === targetPath && !stat.isFile()) throw new Error('agent-sync.target-not-regular-file'); }
     catch(e) { if(e?.code!=='ENOENT') throw e; }

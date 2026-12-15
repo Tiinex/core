@@ -18,3 +18,13 @@ test('unfiltered discovery retains summary and explicit path search remains avai
  const result=searchPortableLineage({files}); assert.equal(result.matches[0].snippet,'Owner summary'); assert.equal(result.matches[0].snippetField,'summary');
  const r=searchPortableLineage({files,query:'3–4',filters:{searchFields:['path']}}); assert.equal(r.page.total,1); assert.equal(r.matches[0].snippetField,'path'); assert.match(r.matches[0].snippet,/3-4/);
 });
+test('equally scored scattered terms follow contiguous phrases, with matching excerpt and unchanged eligibility',()=>{
+ const files=[file('001.trace.md','Temporary protection.\nSupport remains needed.'),file('002.trace.md',`Temporary protection and unrelated support.\n${'x '.repeat(130)}Actual temporary support remains needed.`),file('003.trace.md','Nothing related.')];
+ const r=searchPortableLineage({files,query:'temporary support',filters:{snippetChars:100}});
+ assert.equal(r.page.total,2);assert.deepEqual(r.matches.map(x=>x.path),['002.trace.md','001.trace.md']);assert.equal(r.matches[0].score,r.matches[1].score);
+ assert.equal(r.matches[0].phraseMatch,true);assert.match(r.matches[0].snippet,/temporary support/);assert.equal(r.matches[1].phraseMatch,false);
+});
+test('phrase tie-break preserves interval boundaries and existing title priority',()=>{
+ const files=[file('001.trace.md','The 13–4 seconds text is unrelated. Valid 3–4 interval appears elsewhere. Seconds occur.'),file('002.trace.md','Actual 3 – 4 seconds.'),file('003.trace.md','The 3-4 seconds is not the selected field.', '3–4 seconds')];
+ const r=searchPortableLineage({files,query:'3–4 seconds'});assert.equal(r.page.total,3);assert.equal(r.matches[0].path,'003.trace.md');assert.equal(r.matches[1].path,'002.trace.md');assert.equal(r.matches[2].phraseMatch,false);assert.equal(r.matches[1].phraseMatch,true);assert.match(r.matches[1].snippet,/3\s*–\s*4 seconds/);
+});

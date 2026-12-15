@@ -1,3 +1,4 @@
+import { inspectPortableOutputPath } from '../../../workspaces/path.portability.js';
 import { buildArtifactCreationContract } from '../../../schemas/creation.contracts.js';
 import { portableFinding, summarizePortableFindings } from '../findings.js';
 import { findSchemaMaterial } from '../input/portable.input.js';
@@ -68,6 +69,11 @@ export function createPortableLocalDraft(input = {}, options = {}) {
     });
   }
   const path = normalizeDraftPath(input.path || `drafts/${slug(input.title || values.Title || values.title || values.Summary || values.summary || schemaLabel(schemaId))}.md`);
+  const filenamePortability=inspectPortableOutputPath(path,{kind:'lineage'});
+  if(filenamePortability.state==='blocked') {
+    findings.push(portableFinding('error',`portable.output-path.${filenamePortability.reasonCode}`,filenamePortability.nextAction,{path,filenamePortability}));
+    return Object.freeze({schema:PORTABLE_DRAFT_CREATION_SCHEMA_ID,status:'blocked',schemaId,draft:null,plan:planResult.plan,guide:guideResult.guide,filenamePortability,findings:Object.freeze(findings),findingSummary:summarizePortableFindings(findings)});
+  }
   const title = cleanSingleLine(input.title || values.Title || values.title || values.Summary || values.summary || `${schemaLabel(schemaId)} Draft`, 120);
   const summary = cleanSingleLine(input.summary || values.Summary || values.summary || title || `${schemaLabel(schemaId)} local draft.`, 360);
   const createdAt = normalizeArtifactTimestamp(input.createdAt || options.createdAt || new Date());
@@ -164,6 +170,7 @@ export function createPortableLocalDraft(input = {}, options = {}) {
     schema: PORTABLE_DRAFT_CREATION_SCHEMA_ID,
     status,
     schemaId,
+    ...(filenamePortability.state === 'near-limit' ? {filenamePortability} : {}),
     draft,
     plan: planResult.plan,
     guide: guideResult.guide,

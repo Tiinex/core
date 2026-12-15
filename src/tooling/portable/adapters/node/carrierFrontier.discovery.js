@@ -1,3 +1,5 @@
+import { isZipTransportPath } from '../../handoff/carrierTransportFilename.js';
+import { inspectPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { resolve, dirname, join, posix } from 'node:path';
 import { realpath, lstat, mkdtemp, writeFile, readFile, link, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -29,6 +31,8 @@ export async function materializeCarriedMember(input = {}) {
   const output = String(input.output || '');
   if (!carrier.trim() || !focus.trim() || !output.trim() || [carrier,focus,output].some(x => /[\x00-\x1f]/.test(x))) return reject('explicit-carrier-focus-output-required');
   const outputPath = resolve(output);
+  const length=inspectPortableOutputPath(output,{absolutePath:outputPath});
+  if(length.state==='blocked') return {...reject(length.reasonCode,length.nextAction),filenamePortability:length};
   const parent = dirname(outputPath);
   // The host chooses an already-existing ordinary local directory. Do not
   // follow symlinked destination components or create a missing directory.
@@ -40,7 +44,7 @@ export async function materializeCarriedMember(input = {}) {
   } catch (error) { return reject('destination-parent-unavailable', String(error.code || error.message)); }
   let inspection, material;
   try {
-    if (!/\.zip$/i.test(carrier) || !(await lstat(resolve(carrier))).isFile()) return reject('carrier-must-be-regular-zip');
+    if (!isZipTransportPath(carrier) || !(await lstat(resolve(carrier))).isFile()) return reject('carrier-must-be-regular-zip');
     material = await loadNodePortableInput([resolve(carrier)], { maxFiles: 10000, maxTextBytes: 16 * 1024 * 1024 });
     inspection = inspectHandoffPackageV1(material);
   } catch (error) { return reject('carrier-read-failed', String(error?.message || error)); }
@@ -549,7 +553,7 @@ function projectCarriedArtifactSearch({ carrier, parsed, projection, inspection,
     return node && (!workspaceFilter || path.startsWith(`${workspaceFilter}/`)) &&
       (scope === 'all' || path.includes('/.topics/')) && (!kindFilter || artifactKind(node.schemaId) === kindFilter);
   });
-  const fingerprint = createHash('sha256').update(JSON.stringify({ version: 2, view: 'search', scope, workspaceFilter, kindFilter, query,
+  const fingerprint = createHash('sha256').update(JSON.stringify({ version: 3, view: 'search', scope, workspaceFilter, kindFilter, query,
     snapshots: inspection.workspaces.map(w => [w.workspaceId,w.archiveSha256]).sort((a,b) => a[0].localeCompare(b[0])) })).digest('hex');
   const requestedCursor = String(cursor || '').trim();
   const state = requestedCursor ? decodeFrontierCursor(requestedCursor) : {offset: 0, fingerprint};
@@ -563,7 +567,7 @@ function projectCarriedArtifactSearch({ carrier, parsed, projection, inspection,
     return {workspaceId: member.workspaceId, path: member.workspaceRelativePath, focusArg: match.path,
       schemaId: node.schemaId, title: String(match.title || '').slice(0,200), summary: String(match.summary || '').slice(0,280),
       artifactKind: artifactKind(node.schemaId), topology: node.topology.role, currentness: node.currentness.state,
-      sha256: member.sha256, bytes: member.bytes, lexicalScore: match.score,
+      sha256: member.sha256, bytes: member.bytes, lexicalScore: match.score, ...(typeof match.phraseMatch === 'boolean' ? {phraseMatch: match.phraseMatch} : {}),
       ...(match.snippet ? {matchExcerpt:match.snippet, matchField:match.snippetField} : {})};
   });
   if (candidates.some(x => !x)) return blocked('search-member-binding-unqualified', 'One or more search results have no exact qualified carried member.');
@@ -573,10 +577,10 @@ function projectCarriedArtifactSearch({ carrier, parsed, projection, inspection,
   return { schema: CARRIER_FRONTIER_DISCOVERY_SCHEMA_ID, status: mismatches.length || materialErrors.length ? 'ready-with-bounded-lineage-findings' : 'ready', view: 'search', scope, query,
     summary: {qualifiedWorkspaces: workspaceCounts.length, eligibleTypedRecords: records.length, matchingTypedRecords: result.page.total, shown: candidates.length,
       parentIntegrityMismatches: mismatches.length, materialErrors: materialErrors.length},
-    feed: {view:'search', ordering:'shared-lineage-lexical-score-then-exact-path', total:result.page.total, offset:state.offset, limit, returned:candidates.length,
+    feed: {view:'search', ordering:'shared-lineage-lexical-score-then-contiguous-phrase-then-exact-path', total:result.page.total, offset:state.offset, limit, returned:candidates.length,
       hasMore: next < result.page.total, nextCursor: next < result.page.total ? encodeFrontierCursor({offset:next,fingerprint}) : null,
       filter: {workspace:workspaceFilter || null,kind:kindFilter || null,query},
-      interpretation:'Lexical navigation over loaded typed carried records; score is not semantic relevance or truth. Empty matches do not establish global absence.'},
+      interpretation:'Lexical navigation over loaded typed carried records; equal scores prefer a contiguous normalized query on one line. Neither score nor phrase match is semantic relevance or truth. Empty matches do not establish global absence.'},
     sourceBinding: { carrier: resolve(carrier), workspaces: inspection.workspaces.filter(w => !workspaceFilter || w.workspaceId === workspaceFilter).map(w => ({workspaceId:w.workspaceId, archiveSha256:w.archiveSha256})), boundary:'Exact qualified snapshot identities for this separate source. Use both the member and selected Workspace archive digest on subsequent focus reads.' },
     candidates, integrityFindings: [...mismatches, ...materialErrors.filter(f => !mismatches.includes(f))].slice(0,10),
     boundaries:{carrier:'Verified carried Workspace byte bindings only; not outer transport, ordinary members, external sources or currentness.',

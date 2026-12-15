@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveSchemaModule } from '../../../../schemas/resolver.js';
@@ -5,12 +6,14 @@ import { parseArtifactMarkdown } from '../../../../artifacts/artifact.parse.js';
 import { canonicalC14nV2SelfState } from '../../../../integrity/integrity.c14nV2.js';
 import { readQualifiedReturnTransition, returnTransitionResultReference } from './cli.qualify-return.js';
 import { projectPortableCliOperation } from './cli.invocation.js';
+import { resolveTargetMethod, targetMethodArgs } from './cli.target-method.js';
 
 const STATE_RELATIVE_PATH = '.tiinex/continuation.json';
 const SCAFFOLD_RELATIVE_PATH = '.tiinex/return-handoff.body.md';
 
 export async function runPrepareReturnCli(parsed = {}, runtime = {}) {
   const flags = parsed.flags || {};
+  const targetMethod = resolveTargetMethod(parsed,runtime);
   const workspaceRoot = path.resolve(String(flags.workspace || parsed.positionals?.[0] || '.'));
   const state = await readContinuationState(workspaceRoot);
   if (String(state.schema || '') !== 'tiinex.portable.ground-continuation-state.v1') throw new Error('portable.cli.prepare-return.continuation-state.required');
@@ -23,16 +26,18 @@ export async function runPrepareReturnCli(parsed = {}, runtime = {}) {
   const fieldDomains = returnHandoffFieldDomains();
   const scaffold = returnHandoffScaffold({ from, fromKind, fromReference, to, toKind, toReference, currentWorkControlReference, returnedMaterialReference, fieldDomains });
   if (flags['no-write'] !== true) {
+    assertPortableOutputPath(scaffoldRelativePath,{absolutePath:scaffoldPath});
     await mkdir(path.dirname(scaffoldPath), { recursive: true });
     await writeFile(scaffoldPath, scaffold, 'utf8');
   }
   const authorArgs = [workspaceRoot, '--schema', 'tiinex.handoff.v1', '--directory', authority.authoredDirectory, '--parent', authority.causalParentPath, '--body', scaffoldPath];
   const authorCommand = projectPortableCliOperation(runtime, 'author', authorArgs);
   const preflightCommand = projectPortableCliOperation(runtime, 'author', [...authorArgs, '--preflight']);
-  const handoffCommand = projectPortableCliOperation(runtime, 'handoff', [workspaceRoot]);
+  const handoffCommand = projectPortableCliOperation(runtime, 'handoff', [workspaceRoot,...targetMethodArgs(targetMethod,flags,{manufacture:true})]);
   return Object.freeze({
     schema: 'tiinex.portable.prepare-return.result.v1',
     operation: 'prepare-return',
+    ...(targetMethod ? {targetMethod} : {}),
     status: 'ready',
     workspace: Object.freeze({
       root: workspaceRoot,

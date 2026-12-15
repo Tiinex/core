@@ -1,3 +1,4 @@
+import { canonicalCarrierFilename } from '../../handoff/carrierTransportFilename.js';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
 import { readFile, lstat, realpath } from 'node:fs/promises';
@@ -13,7 +14,7 @@ import { parseReductionCarrierLocator } from '../../reduction/reduction.sourceCo
 // Capture, qualify and bind the actual bytes, never accept a JSON assertion
 // that an archive exists. Reuse the same provider as normal carrier recovery.
 export async function readReductionRecoveryCarrier({carrier,workspaceId,workspaceRoot}){
-  if(typeof carrier!=='string'||typeof workspaceId!=='string'||!parseReductionCarrierLocator(`${path.basename(carrier)}::${workspaceId}::.topics/source.trace.md`))throw Error('portable.reduction.recovery-carrier-coordinate-invalid');
+  if(typeof carrier!=='string'||typeof workspaceId!=='string'||!parseReductionCarrierLocator(`${canonicalCarrierFilename(path.basename(carrier))}::${workspaceId}::.topics/source.trace.md`))throw Error('portable.reduction.recovery-carrier-coordinate-invalid');
   const absolute=path.resolve(carrier);
   if(await realpath(absolute)!==absolute||!(await lstat(absolute)).isFile())throw Error('portable.reduction.recovery-carrier-not-physical-file');
   if(workspaceRoot){const rel=path.relative(await realpath(workspaceRoot),absolute);if(!rel||rel!=='..'&&!rel.startsWith(`..${path.sep}`)&&!path.isAbsolute(rel))throw Error('portable.reduction.recovery-carrier-outside-workspace-required');}
@@ -35,7 +36,7 @@ export async function readReductionRecoveryCarrier({carrier,workspaceId,workspac
     if(!Buffer.from(text,'utf8').equals(Buffer.from(entry.data)))throw Error(`portable.reduction.recovery-member-not-lossless-utf8:${entry.path}`);
     const record=createRecordFromMarkdown(text,{path:entry.path,sourceMode:'qualified-carried-reduction-source'});
     if(!record.hasContinuityContext)continue;
-    const locator=parseReductionCarrierLocator(`${path.basename(absolute)}::${workspaceId}::${entry.path}`);
+    const locator=parseReductionCarrierLocator(`${canonicalCarrierFilename(path.basename(absolute))}::${workspaceId}::${entry.path}`);
     if(!locator)continue; // unsupported path shape, never qualify it implicitly
     const recoveryLocator=Object.freeze({...locator,provider:'handoff-carrier',carrierSha256,archiveSha256,digest:entry.sha256,qualification:'qualified',basis:'exact verified Handoff Package V1 Workspace member bytes'});
     records.push({...record,id:entry.path,recoveryLocator});
@@ -62,13 +63,13 @@ export function recoveryCarrierPaths(value){
   const list=Array.isArray(value)?value:[value];
   if(!list.length||list.some(p=>typeof p!=='string'||!p.trim()))throw Error('portable.reduction.recovery-carrier-paths-required');
   const paths=list.map(p=>path.resolve(p));
-  if(new Set(paths.map(p=>path.basename(p))).size!==paths.length)throw Error('portable.reduction.recovery-carrier-name-ambiguous');
+  if(new Set(paths.map(p=>canonicalCarrierFilename(path.basename(p)))).size!==paths.length)throw Error('portable.reduction.recovery-carrier-name-ambiguous');
   return paths.sort((a,b)=>a.localeCompare(b));
 }
 export async function readReductionRecoveryCarriers({carriers,workspaceId,workspaceRoot}){
   const recoveries=[];
   for(const carrier of recoveryCarrierPaths(carriers))recoveries.push(await readReductionRecoveryCarrier({carrier,workspaceId,workspaceRoot}));
-  const byName=new Map(recoveries.map(r=>[path.basename(r.identity.carrier),r]));
+  const byName=new Map(recoveries.map(r=>[canonicalCarrierFilename(path.basename(r.identity.carrier)),r]));
   const forSource=s=>s.workspace===workspaceId?byName.get(s.carrier):undefined;
   const verifies=s=>{
     const r=forSource(s);

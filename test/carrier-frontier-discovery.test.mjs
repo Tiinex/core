@@ -646,6 +646,7 @@ test('pointerless local copy preserves one explicitly selected Workspace and emi
     const args=['materialize-carried-workspace',carrier,'--workspace','one','--output',absent];
     for (const extra of [['--overwrite'],['--output',absent],['--expected-archive-sha256'],['--compact','true']]) {assert.equal(await runPortableCli([...args,...extra],io),2);assert.equal(log.at(-1).reason,'cli-arguments-invalid');}
     assert.equal(await runPortableCli([...args,'--expected-archive-sha256',r.source.archiveSha256,'--compact'],io),0);assert.equal(log.at(-1).status,'ready');assert.equal(log.at(-1).output.entriesSha256,r.output.entriesSha256);assert.ok(log.at(-1).nextOperations.continueSameCarrier.invocation.args.includes(carrier));assert.ok(log.at(-1).nextOperations.independentRoot.invocation.args.includes('--new-root'));
+    const localSearch=log.at(-1).nextOperations.searchExisting.invocation;assert.ok(localSearch.args.includes(absent));assert.ok(localSearch.args.includes('title,summary,path,body'));assert.equal(localSearch.args.includes(carrier),false);
     assert.deepEqual(await readFile(carrier),bytes);
   } finally {await rm(dir,{recursive:true,force:true});}
 });

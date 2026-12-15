@@ -6,6 +6,7 @@ import { SCAFFOLD_PLAN_SCHEMA_ID } from '../../../../scaffolds/scaffold.plan.js'
 import { SCAFFOLD_COMPOSITE_PLAN_SCHEMA_ID } from '../../../../scaffolds/scaffold.compose.js';
 import { schemaRegistry } from '../../../../schemas/registry.js';
 import { readPortableSelectedContent } from '../../content/contentSource.read.js';
+import { discoverGuidanceSections, readExactBodySection } from '../../content/contentSource.sections.js';
 import { projectPortableCliOperation } from './cli.invocation.js';
 
 export async function runCatalogCli(parsed = {}, runtime = {}) {
@@ -22,6 +23,7 @@ export async function runCatalogCli(parsed = {}, runtime = {}) {
       })
     : bundled;
   if (parsed?.flags?.view === 'entries') return projectEntrySelection(parsed, runtime, contentSources, discovery);
+  if (parsed?.flags?.view === 'guidance') return projectGuidanceSelection(parsed, runtime, contentSources, discovery);
   const schemaRuntime = runtime?.runtimeInitialization?.schemaRuntime || null;
   const schemaQuery = String(parsed?.flags?.query || '').trim().toLowerCase();
   const schemaEntries = catalogSchemaEntries(schemaRuntime);
@@ -77,7 +79,7 @@ export async function runCatalogCli(parsed = {}, runtime = {}) {
     }),
     boundary: 'Read-only projection of exact reusable content selected by this runtime, including bundled, installed, or explicitly supplied qualified content sources. Schema labels and summaries aid discovery but are not normative contracts; read schema-guide and qualified schema/companion material before authoring. Catalog presence does not create applicability, Entry occurrence, Role/work authority, target binding, acceptance, or mutation authority.'
   });
-  return parsed?.flags?.brief === true ? projectBriefCatalog(result, runtime, schemaQuery) : result;
+  return parsed?.flags?.brief === true ? projectBriefCatalog(result, runtime, schemaQuery, contentSources, parsed.flags) : result;
 }
 
 // A focused discovery view of the existing exact Entry catalog, not a second
@@ -97,6 +99,37 @@ function projectEntrySelection(parsed, runtime, contentSources, discovery) {
   return Object.freeze({schema,projection:'entry-selection',status: discovery?.status==='ready'&&catalog.status==='ready'?'ready':'blocked',kind,query,total:all.length,matching:matches.length,
     entries:Object.freeze(matches.map(item=>Object.freeze({entryKind:item.entryKind,label:item.label,canonicalIdentifier:item.canonicalIdentifier,summary:item.summary,sourceId:item.sourceId,artifactPath:item.artifactPath,readQualified:item.readQualified,...(item.target?{target:Object.freeze({host:item.target.host,provider:item.target.provider,handle:item.target.handle,kind:item.target.kind})}:{})}))),
     findings:catalog.findings || [],navigation:Object.freeze({readExact:projectPortableCliOperation(runtime,'read-content',['--source','<source-id>','--path','<artifact-path>'])}),boundary:'Qualified Entry candidates from the selected runtime only. Choose purpose by actual goal and context; Target by observed host, not recipient label. Read exact applicable methods and grounding material. No selection, applicability, occurrence or authority inferred.'});
+}
+
+// A focused continuation of the same lexical catalog query, useful at a
+// decision point when the applicable Entry/Target may already be known. An
+// explicit scope narrows discovery only; it is not a Role/Entry invocation.
+function projectGuidanceSelection(parsed, runtime, contentSources, discovery) {
+  const flags=parsed.flags||{};
+  const schema='tiinex.portable.reusable-content-catalog.v1';
+  const reject=reason=>({schema,projection:'guidance-selection',status:'blocked',reason});
+  const allowed=new Set(['view','query','source','path','json','compact','brief','content-sources','content-roots']);
+  if (Object.keys(flags).some(k=>!allowed.has(k)) || (parsed.positionals||[]).length || (parsed.repeatedFlags||[]).length || ['json','compact','brief'].some(k=>flags[k]!==undefined&&flags[k]!==true) || typeof flags.query !== 'string' || !flags.query.trim() || flags.query.length>256) return reject('guidance-selection-arguments-invalid');
+  for(const key of ['source','path']) if(flags[key]!==undefined && (typeof flags[key]!=='string'||!flags[key].trim())) return reject('guidance-selection-scope-invalid');
+  if(flags.path!==undefined && flags.source===undefined) return reject('guidance-selection-scope-invalid');
+  if(discovery?.status!=='ready') return reject('selected-runtime-content-unavailable');
+  const entries=projectPortableEntryCatalog({contentSources});
+  const processes=projectPortableProcessCatalog({contentSources});
+  const documentation=projectPortableDocumentationCatalog(contentSources);
+  const candidates=[...(entries.entries||[]).filter(item=>item.readQualified),...(processes.processes||[]).filter(item=>item.readQualified),...documentation.entries]
+    .filter(item=>(!flags.source||item.sourceId===flags.source)&&(!flags.path||(item.artifactPath||item.sourcePath)===flags.path));
+  if(flags.source!==undefined&&!candidates.length) return reject('scope-not-in-reusable-catalog');
+  const result=discoverGuidanceSections({contentSources,candidates,query:flags.query});
+  return Object.freeze({schema,projection:'guidance-selection',status:'ready',scope:{sourceId:flags.source||null,sourcePath:flags.path||null},catalogQualification:{entries:entries.status,processes:processes.status},guidance:projectGuidanceReads(result,runtime,flags)});
+}
+function projectGuidanceReads(guidance,runtime,flags={}) {
+  return Object.freeze({...guidance,matches:Object.freeze(guidance.matches.map(hit=>{
+    const args=['--source',hit.sourceId,'--path',hit.sourcePath,'--expected-sha256',hit.sourceSha256];
+    if(hit.readMode==='section') args.push('--section',hit.section);
+    // Keep an explicitly selected composition available to the follow-up read.
+    for(const key of ['content-sources','content-roots']) if(flags[key]!==undefined) args.push('--'+key,String(flags[key]));
+    return Object.freeze({...hit,read:projectPortableCliOperation(runtime,'read-content',args).invocation});
+  }))});
 }
 
 function catalogSchemaEntries(schemaRuntime) {
@@ -161,7 +194,7 @@ function reusableCatalogCounts(catalog = {}) {
 
 // Keep the full existing catalog contract available for integrations. The brief
 // view is a navigation projection, never a second resolver or a currentness oracle.
-export function projectBriefCatalog(catalog = {}, runtime = {}, query = '') {
+export function projectBriefCatalog(catalog = {}, runtime = {}, query = '', contentSources = runtime.contentSources || [], flags = {}) {
   const q = String(query || '').trim().toLowerCase();
   const matches = (...values) => !q || values.some(value => String(value || '').toLowerCase().includes(q));
   const coord = item => Object.freeze({ sourceId: item.sourceId, artifactPath: item.artifactPath });
@@ -171,6 +204,7 @@ export function projectBriefCatalog(catalog = {}, runtime = {}, query = '') {
   const roots = allProcesses.filter(item => item.schemaId === 'tiinex.process.v1');
   const allScaffolds = catalog.scaffolds?.scaffolds || [];
   const allDocs = catalog.documentation?.entries || [];
+  const guidance = q && contentSources.length ? discoverGuidanceSections({ contentSources, query: q, candidates: [...allEntries.filter(item => item.readQualified), ...allProcesses.filter(item => item.readQualified), ...allDocs] }) : null;
   const process = item => Object.freeze({ ...coord(item), schemaId: item.schemaId, title: item.title, summary: item.summary, sha256: item.sha256, selection: 'read-qualified-candidate-not-currentness', ...(item.schemaId === 'tiinex.process.v1' ? { relatedQuery: String(item.artifactPath || '').replace(/[^/]+$/, ''), relatedQueryBoundary: 'Directory-based discovery hint only, not a Parent or executable topology claim.' } : {}) });
   return Object.freeze({
     schema: catalog.schema,
@@ -184,6 +218,7 @@ export function projectBriefCatalog(catalog = {}, runtime = {}, query = '') {
     scaffolds: Object.freeze({ status: catalog.scaffolds?.status, ...counts.scaffolds, scaffolds: Object.freeze(allScaffolds.filter(item => matches(item.handle, item.name, item.purpose, item.artifactPath)).map(item => Object.freeze({ ...coord(item), handle: item.handle, name: item.name, purpose: item.purpose, targetKind: item.targetKind, sha256: item.sha256, readQualified: item.readQualified }))) }),
     documentation: Object.freeze({ ...counts.documentation, entries: Object.freeze(q ? allDocs.filter(item => matches(item.title, item.sourcePath)).map(item => Object.freeze({ sourceId: item.sourceId, sourcePath: item.sourcePath, title: item.title, sha256: item.sha256 })) : []) }),
     schemas: Object.freeze({ state: catalog.schemas?.state, total: catalog.schemas?.total || 0, matching: q ? catalog.schemas?.matching || 0 : null, entries: Object.freeze(q ? catalog.schemas?.entries || [] : []) }),
+    ...(guidance ? { guidance: projectGuidanceReads(guidance,runtime,flags) } : {}),
     methodSelection: METHOD_SELECTION_NAVIGATION,
     findings: Object.freeze([...(catalog.entries?.findings || []), ...(catalog.processes?.findings || []), ...(catalog.scaffolds?.findings || [])]),
     navigation: Object.freeze({
@@ -200,6 +235,10 @@ export function projectBriefCatalog(catalog = {}, runtime = {}, query = '') {
 }
 
 export function formatCatalogHuman(result = {}) {
+  if (result.projection==='guidance-selection') {
+    const g=result.guidance||{};
+    return ['Tiinex reusable guidance',`State: ${result.status}${result.reason?' ('+result.reason+')':''}`,`Matching: ${g.matching||0}; shown: ${g.shown||0}; omitted: ${g.omitted||0}`,...(g.matches||[]).map(hit=>`- ${hit.sourceId} :: ${hit.sourcePath} — ${hit.section}`),g.boundary||''].filter(Boolean).join('\n');
+  }
   if (result.projection==='schema-selection') {
     const selected=result.schemas||{};
     return ['Tiinex schema selection',`State: ${result.status}${result.reason?' ('+result.reason+')':''}`,result.detail||'',`Matching: ${selected.matching||0}; shown: ${selected.shown||0}; omitted: ${selected.omitted||0}`,...(selected.entries||[]).map(s=>`- ${s.schemaId} — ${s.label}: ${s.summary} (Parent: ${s.parentSchemaId||'none'})`),...(selected.missing||[]).map(id=>`- Missing: ${id}`),result.boundary||''].filter(Boolean).join('\n');
@@ -240,6 +279,10 @@ export function formatCatalogHuman(result = {}) {
     lines.push('', 'Scaffolds:');
     for (const scaffold of result.scaffolds.scaffolds) lines.push(`- ${scaffold.handle}${scaffold.version ? ` ${scaffold.version}` : ''}${scaffold.purpose ? `: ${scaffold.purpose}` : ''} — ${scaffold.sourceId}`);
   }
+  if (result.guidance?.matches?.length) {
+    lines.push('', 'Matching guidance sections (lexical discovery only):', ...result.guidance.matches.map(hit => `- ${hit.sourceId} :: ${hit.sourcePath} — ${hit.section}`));
+    lines.push(`Showing ${result.guidance.shown} of ${result.guidance.matching}; use JSON for exact version-bound read invocations.`);
+  }
   lines.push('', 'Discovery only: availability does not imply applicability or mutation authority.');
   return lines.join('\n');
 }
@@ -262,6 +305,16 @@ export function projectPortableDocumentationCatalog(contentSources = []) {
   return Object.freeze({ entries: Object.freeze(entries), boundary: 'Read a selected exact source document when relevant. Documentation describes when and why; actual schema/companion sources define validity. Presence does not grant authority.' });
 }
 
-export function readCatalogContent(contentSources, sourceId, sourcePath) {
-  return readPortableSelectedContent({ contentSources, sourceId, sourcePath });
+export function readCatalogContent(contentSources, sourceId, sourcePath, options = {}) {
+  const read = readPortableSelectedContent({ contentSources, sourceId, sourcePath });
+  if (read.status !== 'ready') return read;
+  const { section, expectedSha256 } = options;
+  if (section !== undefined && (typeof section !== 'string' || !section.trim() || !/^[a-f0-9]{64}$/.test(expectedSha256 || ''))) return { status: 'blocked', reasonCode: 'section-and-exact-source-digest-required' };
+  if (expectedSha256 !== undefined && read.sha256 !== expectedSha256) return { status: 'blocked', reasonCode: 'source-digest-mismatch', sourceId, sourcePath, expectedSha256, observedSha256: read.sha256 };
+  if (section === undefined) return read;
+  const selected = readExactBodySection(read, section, expectedSha256);
+  if (selected.reason) return { status: 'blocked', reasonCode: selected.reason, sourceId, sourcePath, sha256: read.sha256, section };
+  const { content, ...identity } = read;
+  return Object.freeze({ ...identity, projection: 'exact-body-section', section, ...selected,
+    boundary: 'A complete selected body section, not the entire artifact; source bytes identified by SHA-256, excerpt normalized as declared. Read full source if context matters. No applicability, authority or semantic readiness inferred.' });
 }

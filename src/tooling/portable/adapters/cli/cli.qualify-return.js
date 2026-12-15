@@ -1,13 +1,16 @@
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { projectPortableCliOperation } from './cli.invocation.js';
+import { resolveTargetMethod, targetMethodArgs } from './cli.target-method.js';
 
 const STATE_RELATIVE_PATH = '.tiinex/continuation.json';
 const TRANSITION_RELATIVE_PATH = '.tiinex/return-transition.json';
 
 export async function runQualifyReturnCli(parsed = {}, runtime = {}) {
   const flags = parsed.flags || {};
+  const targetMethod = resolveTargetMethod(parsed,runtime);
   const workspaceRoot = path.resolve(String(flags.workspace || parsed.positionals?.[0] || '.'));
   const state = await readJson(path.join(workspaceRoot, STATE_RELATIVE_PATH));
   if (String(state.schema || '') !== 'tiinex.portable.ground-continuation-state.v1') throw new Error('portable.cli.qualify-return.continuation-state.required');
@@ -50,6 +53,7 @@ export async function runQualifyReturnCli(parsed = {}, runtime = {}) {
       : 'Qualifies only the bounded result SHA-256 and size under the selected Handoff return protocol, with recheck before manufacture. No expected reference or semantic correctness is established. It does not establish Task completion, Task closure, acceptance, or remote mutation authority.'
   });
   const outputPath = safeWorkspaceTarget(workspaceRoot, TRANSITION_RELATIVE_PATH);
+  assertPortableOutputPath(path.basename(outputPath),{absolutePath:outputPath});
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
   return Object.freeze({
@@ -58,7 +62,8 @@ export async function runQualifyReturnCli(parsed = {}, runtime = {}) {
     status: 'qualified',
     transition: receipt,
     runtimeReceipt: Object.freeze({ path: outputPath, workspaceRelativePath: TRANSITION_RELATIVE_PATH, written: true, canonicalArtifact: false }),
-    nextAction: projectPortableCliOperation(runtime, 'prepare-return', [workspaceRoot]),
+    ...(targetMethod ? {targetMethod} : {}),
+    nextAction: projectPortableCliOperation(runtime, 'prepare-return', [workspaceRoot,...targetMethodArgs(targetMethod,flags)]),
     boundary: receipt.boundary
   });
 }

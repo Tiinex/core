@@ -39,6 +39,9 @@ test('initialization binds concrete root, ID, target and actual runtime to next-
   assert.ok(x.authorPreflight.invocation.args.includes('--directory'));
   assert.ok(!x.authorPreflight.invocation.args.includes('--path'));
   assert.ok(x.continueAuthoring.invocation.args.includes('--parent'));
+  assert.equal(x.searchExisting.command,'search-lineage');
+  assert.ok(x.searchExisting.invocation.args.includes('<knowledge-query>'));
+  assert.match(x.authoringBoundary,/current loaded local bytes/);
   assert.ok(!x.continueAuthoring.invocation.args.includes('--no-parent'));
   assert.ok(!x.reviseExisting.invocation.args.includes('--schema'));
   assert.ok(x.reviseExisting.invocation.args.includes('--overwrite'));

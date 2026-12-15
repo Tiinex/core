@@ -1,3 +1,4 @@
+import { isZipTransportPath } from '../../tooling/portable/handoff/carrierTransportFilename.js';
 import { AdapterAvailability, makeAdapterDefinition, makeAdapterResult } from '../adapter.contracts.js';
 import { createRecordFromMarkdown } from '../../artifacts/artifact.record.js';
 import { filterArchiveTransportEntries } from './archive.transport.js';
@@ -48,7 +49,7 @@ export function createArchiveAdapter() {
 
 export function safeArchivePath(value = '', options = {}) {
   const raw = String(value || '').replace(/\\/g, '/').trim();
-  if (!raw || raw.startsWith('/') || /^[A-Za-z]:\//.test(raw)) return '';
+  if (!raw || raw.includes('\0') || raw.startsWith('/') || /^[A-Za-z]:\//.test(raw)) return '';
   const segments = raw.split('/').filter((segment) => segment && segment !== '.');
   if (!segments.length || segments.some((segment) => segment === '..')) return '';
   if (options.excludeRepositoryInternals && (segments[0] === '.git' || segments[0] === '.mirrors')) return '';
@@ -102,6 +103,18 @@ export async function decodeZipBufferEntries(zipBuffer, options = {}) {
   const centralEntries = readCentralEntries(bytes);
   if (!centralEntries.length) throw new Error('zip.no.central.directory');
 
+  // Retain structural claims independently of successful payload decoding.
+  // These names are a routing signal, never proof of Package qualification.
+  const centralPaths = new Set(centralEntries.map(entry => safeArchivePath(entry.name)).filter(Boolean));
+  const handoffCarrierCandidate = centralPaths.has('001-tiinex-handoff-package.trace.md') ||
+    (centralPaths.has('001-1-READ-BEFORE-PROCEEDING.trace.md') && centralPaths.has('001-2-bootstrap.zip'));
+  const pathCounts = new Map();
+  for (const central of centralEntries) {
+    if (central.isDirectory) continue;
+    const path = safeArchivePath(central.name, { excludeRepositoryInternals: Boolean(options.excludeRepositoryInternals) });
+    if (path) pathCounts.set(path, (pathCounts.get(path) || 0) + 1);
+  }
+
   for (const central of centralEntries) {
     if (central.isDirectory) continue;
     const path = safeArchivePath(central.name, { excludeRepositoryInternals: Boolean(options.excludeRepositoryInternals) });
@@ -111,6 +124,7 @@ export async function decodeZipBufferEntries(zipBuffer, options = {}) {
       continue;
     }
     try {
+      if (pathCounts.get(path) !== 1) throw new Error('zip.entry-path-ambiguous');
       let compressed = readLocalFileData(bytes, central);
       if (central.flag & 0x0001) {
         encrypted.push(path);
@@ -127,7 +141,9 @@ export async function decodeZipBufferEntries(zipBuffer, options = {}) {
         if (compressed.byteLength !== central.uncompressedSize) throw new Error('zip.encrypted-size-mismatch');
         if (crc32Bytes(compressed) !== central.crc) throw new Error('zip.password.invalid-or-corrupt');
       }
-      const data = await decompressZipEntry(compressed, central.method);
+      const data = await decompressZipEntry(compressed, central.method, central.uncompressedSize);
+      if (data.byteLength !== central.uncompressedSize) throw new Error('zip.entry-size-mismatch');
+      if (crc32Bytes(data) !== central.crc) throw new Error('zip.entry-crc-mismatch');
       let content = null;
       if (MARKDOWN_RE.test(path) || (TEXT_ASSET_RE.test(path) && data.byteLength <= MAX_TEXT_ASSET_PREVIEW_BYTES)) content = TEXT_DECODER.decode(data);
       entries.push({
@@ -152,6 +168,7 @@ export async function decodeZipBufferEntries(zipBuffer, options = {}) {
     warnings,
     diagnostics: {
       requestedCount: centralEntries.length,
+      handoffCarrierCandidate,
       encryptedCount: encrypted.length,
       unsupportedCount: unsupported.length,
       unsafeCount: unsafe.length,
@@ -203,7 +220,7 @@ export async function fileToArchiveDecodedEntries(file, options = {}) {
   if (!relativePath) {
     return { entries: [], errors: [{ code: 'archive.unsafe-path', ref: file?.name || 'upload', message: 'Unsafe local path skipped.' }], warnings: [], diagnostics: { unsafeCount: 1, archiveDecodePassCount: 0 } };
   }
-  if (!/\.zip$/i.test(relativePath || file?.name || '')) throw new Error('archive.decoded-entries.zip-required');
+  if (!isZipTransportPath(relativePath || file?.name || '')) throw new Error('archive.decoded-entries.zip-required');
   const buffer = await file.arrayBuffer();
   let password = options.password || '';
   if (zipBufferHasEncryptedEntries(buffer) && !password && typeof options.passwordProvider === 'function') {
@@ -217,7 +234,7 @@ export async function fileToArchiveImportEntries(file, options = {}) {
   if (!relativePath) {
     return { entries: [], errors: [{ code: 'archive.unsafe-path', ref: file?.name || 'upload', message: 'Unsafe local path skipped.' }], warnings: [], diagnostics: { unsafeCount: 1 } };
   }
-  if (/\.zip$/i.test(relativePath || file?.name || '')) {
+  if (isZipTransportPath(relativePath || file?.name || '')) {
     const decoded = await fileToArchiveDecodedEntries(file, options);
     return qualifyDecodedArchiveEntries(decoded, options);
   }
@@ -340,10 +357,13 @@ function readCentralEntries(bytes) {
   if (eocdOffset < 0) return [];
   const count = zipU16(bytes, eocdOffset + 10);
   const cdOffset = zipU32(bytes, eocdOffset + 16);
+  const cdSize = zipU32(bytes, eocdOffset + 12);
+  if (zipU16(bytes, eocdOffset + 4) || zipU16(bytes, eocdOffset + 6) || zipU16(bytes, eocdOffset + 8) !== count) throw new Error('zip.multi-disk.unsupported');
+  if (cdOffset + cdSize !== eocdOffset) throw new Error('zip.central-directory.bounds');
   const entries = [];
   let offset = cdOffset;
-  for (let i = 0; i < count && offset + 46 <= bytes.length; i += 1) {
-    if (zipU32(bytes, offset) !== 0x02014b50) break;
+  for (let i = 0; i < count; i += 1) {
+    if (offset + 46 > eocdOffset || zipU32(bytes, offset) !== 0x02014b50) throw new Error('zip.central-entry.invalid');
     const flag = zipU16(bytes, offset + 8);
     const method = zipU16(bytes, offset + 10);
     const compressedSize = zipU32(bytes, offset + 20);
@@ -353,10 +373,14 @@ function readCentralEntries(bytes) {
     const commentLength = zipU16(bytes, offset + 32);
     const crc = zipU32(bytes, offset + 16);
     const localOffset = zipU32(bytes, offset + 42);
-    const name = decodeZipName(bytes.slice(offset + 46, offset + 46 + nameLength), flag);
-    entries.push({ flag, method, crc, compressedSize, uncompressedSize, name, localOffset, isDirectory: name.endsWith('/') });
-    offset += 46 + nameLength + extraLength + commentLength;
+    const end = offset + 46 + nameLength + extraLength + commentLength;
+    if (end > eocdOffset || zipU16(bytes, offset + 34) !== 0) throw new Error('zip.central-entry.bounds');
+    const nameBytes = bytes.slice(offset + 46, offset + 46 + nameLength);
+    const name = decodeZipName(nameBytes, flag);
+    entries.push({ flag, method, crc, compressedSize, uncompressedSize, name, nameBytes, localOffset, dataBoundary: cdOffset, isDirectory: name.endsWith('/') });
+    offset = end;
   }
+  if (offset !== eocdOffset) throw new Error('zip.central-directory.count-mismatch');
   return entries;
 }
 
@@ -367,28 +391,54 @@ function forEachCentralEntry(bytes, visitor) {
 function findEndOfCentralDirectory(bytes) {
   const min = Math.max(0, bytes.length - 0xffff - 22);
   for (let offset = bytes.length - 22; offset >= min; offset -= 1) {
-    if (zipU32(bytes, offset) === 0x06054b50) return offset;
+    if (zipU32(bytes, offset) === 0x06054b50 && offset + 22 + zipU16(bytes, offset + 20) === bytes.length) return offset;
   }
   return -1;
 }
 
 function readLocalFileData(bytes, central) {
   const offset = central.localOffset;
-  if (zipU32(bytes, offset) !== 0x04034b50) throw new Error('zip.local-header-missing');
+  if (offset + 30 > central.dataBoundary || zipU32(bytes, offset) !== 0x04034b50) throw new Error('zip.local-header-missing');
   const nameLength = zipU16(bytes, offset + 26);
   const extraLength = zipU16(bytes, offset + 28);
   const start = offset + 30 + nameLength + extraLength;
   const end = start + central.compressedSize;
-  if (end > bytes.length) throw new Error('zip.entry-truncated');
+  if (end > central.dataBoundary) throw new Error('zip.entry-truncated');
+  const localName = bytes.subarray(offset + 30, offset + 30 + nameLength);
+  if (nameLength !== central.nameBytes.length || !localName.every((byte, index) => byte === central.nameBytes[index])) throw new Error('zip.local-name-mismatch');
+  if (zipU16(bytes, offset + 6) !== central.flag || zipU16(bytes, offset + 8) !== central.method) throw new Error('zip.local-metadata-mismatch');
+  // Data-descriptor writers may omit these values from local headers.
+  if (!(central.flag & 0x0008) && (zipU32(bytes, offset + 14) !== central.crc || zipU32(bytes, offset + 18) !== central.compressedSize || zipU32(bytes, offset + 22) !== central.uncompressedSize)) throw new Error('zip.local-metadata-mismatch');
   return bytes.slice(start, end);
 }
 
-async function decompressZipEntry(compressed, method) {
+async function decompressZipEntry(compressed, method, expectedSize) {
   if (method === 0) return compressed;
   if (method !== 8) throw new Error(`zip.method.unsupported:${method}`);
   if (typeof DecompressionStream === 'undefined') throw new Error('zip.deflate.bridge-unavailable');
   const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = stream.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > expectedSize) throw new Error('zip.entry-size-mismatch');
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  if (length !== expectedSize) throw new Error('zip.entry-size-mismatch');
+  const data = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.byteLength; }
+  return data;
 }
 
 

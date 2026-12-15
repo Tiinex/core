@@ -16,7 +16,7 @@ export function projectCommonCliDefaultOutput(result = {}, parsed = {}, runtime 
     return result;
   }
   if (parsed?.command === 'schema-guide' && parsed.flags?.brief === true) return projectSchemaGuideBrief(result, parsed, runtime);
-  if (parsed?.command === 'orient-handoff-package') return projectOrientOperationPresentation(projectOrientDefault(result, parsed, runtime), runtime);
+  if (parsed?.command === 'orient-handoff-package') return projectOrientOperationPresentation(projectOrientDefault(result, parsed, runtime), runtime, parsed.flags?.brief === true);
   if (parsed?.command === 'project-grounding-readiness') return projectGroundDefault(result, parsed, runtime);
   if (parsed?.command === 'manufacture-handoff-package' && parsed?.surfaceCommand === 'handoff') return projectHandoffDefault(result, parsed);
   if (parsed?.command === 'compare-source-frontiers') return projectCompareDefault(result, parsed);
@@ -28,10 +28,11 @@ export function projectCommonCliDefaultOutput(result = {}, parsed = {}, runtime 
 // Share only identical presentation within this receipt; each operation retains
 // its complete executable invocation, CLI, command, and any local boundary.
 // No global change to operation projections or full diagnostic output.
-function projectOrientOperationPresentation(receipt, runtime) {
+function projectOrientOperationPresentation(receipt, runtime, brief = false) {
   const runtimeIdentity = portableCliRuntimeProjection(runtime);
   const executionBoundary = projectPortableCliOperation(runtime).boundary;
   let sharedOperationCount = 0;
+  let exactInvocationOnlyCount = 0;
   const exactRuntime = JSON.stringify(runtimeIdentity);
   function compact(value) {
     if (!value || typeof value !== 'object') return value;
@@ -40,8 +41,10 @@ function projectOrientOperationPresentation(receipt, runtime) {
       && value.invocation && JSON.stringify(value.runtime) === exactRuntime;
     const entries = [];
     if (projectedOperation) sharedOperationCount += 1;
+    const invocationOnly = brief && projectedOperation && value.invocation.state === 'exact-runtime-entrypoint';
+    if (invocationOnly) exactInvocationOnlyCount += 1;
     for (const [key, member] of Object.entries(value)) {
-      if (projectedOperation && (key === 'runtime' || (key === 'boundary' && member === executionBoundary))) continue;
+      if (projectedOperation && (key === 'runtime' || (key === 'boundary' && member === executionBoundary) || (invocationOnly && key === 'cli'))) continue;
       entries.push([key, compact(member)]);
     }
     return Object.freeze(Object.fromEntries(entries));
@@ -57,7 +60,10 @@ function projectOrientOperationPresentation(receipt, runtime) {
     runtime: runtimeIdentity,
     executionBoundary,
     sharedOperationCount,
-    boundary: 'Within this orientation receipt only, projected operations share the runtime above. Each retains its exact cli and invocation; any operation-specific boundary remains at that operation. Use --full for the repeated operation presentation and complete qualification diagnostics. No change to authority or source identity.'
+    ...(brief ? { exactInvocationOnlyCount, view: 'brief-exact-invocation' } : {}),
+    boundary: brief
+      ? 'Within this receipt, exact-runtime operations retain their complete executable/args invocation; redundant shell command strings are omitted. Run the exact invocation directly, without shell reconstruction. Other operations retain their CLI. Any operation-specific boundary remains. Omit --brief for both representations; --full adds complete qualification diagnostics. No qualification, authority, or source identity is changed.'
+      : 'Within this orientation receipt only, projected operations share the runtime above. Each retains its exact cli and invocation; any operation-specific boundary remains at that operation. Use --full for the repeated operation presentation and complete qualification diagnostics. No change to authority or source identity.'
   });
   // Keep the primary decision first; make shared execution metadata visible
   // before the remaining navigation branches rather than burying it in detail.
@@ -563,7 +569,7 @@ function projectRecipientContract({ result = {}, required = {}, currentWork = {}
         'Run the exact emitted `author ... --preflight` command. Tooling validates the filled scaffold through the normal renderer/integrity/audit/stage path without retaining it.',
         'After preflight qualifies, run the exact emitted `author` command. Tooling owns canonical envelope continuity, c14n-v2 sealing, audit, staging, and fail-closed qualification.',
         'Run the exact emitted `handoff` command so continuation state supplies the received parent carrier and Tooling allocates the child carrier dimension.',
-        'Return exactly the resulting `.handoff-package.zip` plus Tooling\'s exact adjacent routing text. Do not attach loose result/Evidence/Handoff/Workspace files as additional transport payloads.'
+        'Return the resulting canonical `.handoff-package.zip` plus Tooling\'s exact adjacent routing text; when selected host guidance calls for it, append the documented --extra-extension flag to manufacture and surface its verified exact transport copy too. Do not attach loose result/Evidence/Handoff/Workspace files as additional transport payloads.'
       ]) : Object.freeze([])
     }),
     boundary: 'Recipient execution/return projection only. It exposes the already-qualified Task/Handoff/Role and carrier-continuation contract plus the explicit non-completion qualification from grounding; it creates no new semantic authority, completion, acceptance, or remote-write permission.'
@@ -804,6 +810,8 @@ function projectHandoffDefault(result = {}, parsed = {}) {
     }),
     transport: Object.freeze({
       primary: primary ? Object.freeze({ ...primary }) : null,
+      ...(human.extraExtension ? {extraExtension:human.extraExtension} : {}),
+      ...(result.extraOutput ? {extraOutput:result.extraOutput} : {}),
       routing: routing ? Object.freeze({ ...routing }) : null,
       routingText,
       sharedRouting: human.sharedRouting ? Object.freeze({ ...human.sharedRouting, routes: Object.freeze((human.sharedRouting.routes || []).map((item) => Object.freeze({ ...item }))) }) : null,
@@ -823,7 +831,7 @@ function projectHandoffDefault(result = {}, parsed = {}) {
     actionableFindings: Object.freeze(actionableFindings.slice(0, 20)),
     actionableFindingsOmitted: Math.max(0, actionableFindings.length - 20),
     detail: detailReceipt(parsed),
-    boundary: 'Common default Handoff manufacture projection. Normal operator completion is one canonical Handoff package plus the exact adjacent routing content; markdown-capable hosts must render that routing in a fenced code block. Canonical Workspace Evidence/Handoff artifacts remain inside the carrier and are not additional loose transport payloads. Full manufacturing evidence remains available behind --full.'
+    boundary: 'Common default Handoff manufacture projection. Normal operator completion is one canonical Handoff package plus the exact adjacent routing content (and only the explicitly requested exact transport copy, if present); markdown-capable hosts must render that routing in a fenced code block. Canonical Workspace Evidence/Handoff artifacts remain inside the carrier and are not additional loose transport payloads. Full manufacturing evidence remains available behind --full.'
   });
 }
 

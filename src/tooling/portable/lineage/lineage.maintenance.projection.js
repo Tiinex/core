@@ -1,3 +1,4 @@
+import { inspectPortableOutputPath } from '../../../workspaces/path.portability.js';
 import path from 'node:path';
 import { parseArtifactMarkdown } from '../../../artifacts/artifact.parse.js';
 import { stableFingerprintBytes, utf8Bytes } from '../../../export/package.bytes.js';
@@ -122,6 +123,11 @@ export function projectPortableLineageMaintenance(input = {}) {
     if (findings.some(item=>item.severity==='error')) return blockedPlan(operation,materials,findings,projected);
   }
   changes.push(...mixedAssets.changes.map(c=>Object.freeze(c)));
+  for (const change of changes) if (change.pathChanged) {
+    const length = inspectPortableOutputPath(change.toPath,{kind:'lineage'});
+    if (length.state === 'blocked') findings.push(finding('error',`portable.output-path.${length.reasonCode}`,length.nextAction,{path:change.toPath,filenamePortability:length}));
+  }
+  if (findings.some(item=>item.severity==='error')) return blockedPlan(operation,materials,findings,projected);
   const collisions = detectOutputCollisions(changes);
   if (collisions.length) {
     findings.push(finding('error', 'lineage-maintenance.output-collision', 'Projected lineage maintenance produces duplicate output paths.', { collisions }));

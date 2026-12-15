@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../../workspaces/path.portability.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { listPortableOperations, runPortableOperation } from '../../operation.catalog.js';
@@ -37,6 +38,7 @@ import { runPortableAgentRoleSyncNode } from '../node/agent.roleSync.node.js';
 import { discoverCarrierFrontier, materializeCarriedMember } from '../node/carrierFrontier.discovery.js';
 import { materializeCarriedWorkspace } from '../node/carriedWorkspace.materialize.js';
 import { projectPortableCliOperation } from './cli.invocation.js';
+import { projectTargetMethodRead, resolveTargetMethod, targetMethodArgs } from './cli.target-method.js';
 import { projectDecisionGuidance, withDecisionGuidance, decisionGuidanceOperationSupported } from './cli.decision-guidance.js';
 
 function projectSearchContinuation(result, runtime) {
@@ -206,17 +208,20 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
     }
   }
   if (parsed.command === 'materialize-carried-workspace') {
-    const allowed = new Set(['workspace','output','expected-archive-sha256','compact']);
+    const allowed = new Set(['workspace','output','expected-archive-sha256','compact','target-method','content-sources','content-roots']);
     if (parsed.positionals.length !== 1 || parsed.repeatedFlags.length || Object.keys(parsed.flags).some(k => !allowed.has(k)) || ['workspace','output'].some(k => typeof parsed.flags[k] !== 'string') || (parsed.flags['expected-archive-sha256'] !== undefined && typeof parsed.flags['expected-archive-sha256'] !== 'string') || (parsed.flags.compact !== undefined && parsed.flags.compact !== true)) {
       writeJson(io, { schema: 'tiinex.portable.carried-workspace-materialization.v1', status: 'blocked', reason: 'cli-arguments-invalid' });
       return 2;
     }
     try {
+      const targetMethod = resolveTargetMethod(parsed,runtime);
+      const targetArgs = targetMethodArgs(targetMethod,parsed.flags,{manufacture:true});
       const result = await materializeCarriedWorkspace({ carrier: parsed.positionals[0], workspace: parsed.flags.workspace, output: parsed.flags.output, expectedArchiveSha256: parsed.flags['expected-archive-sha256'] });
       const output = result.status === 'ready' ? { ...result, nextOperations: {
+        ...(targetMethod ? {targetMethod} : {}),
         ...projectWorkspaceAuthoringNavigation(result.output.path, runtime, result.output.workspaceId),
-        continueSameCarrier: projectPortableCliOperation(runtime, 'handoff', [result.output.path,'--carrier-mode','workspace','--package-parent',result.source.carrier,'--package-parent-workspaces','all','--workspace-id',result.output.workspaceId,'--workspace-target',result.output.workspaceTarget,'--output-dir','<new-output-dir>']),
-        independentRoot: projectPortableCliOperation(runtime, 'handoff', [result.output.path,'--carrier-mode','workspace','--new-root','--workspace-id',result.output.workspaceId,'--workspace-target',result.output.workspaceTarget,'--output-dir','<new-output-dir>']),
+        continueSameCarrier: projectPortableCliOperation(runtime, 'handoff', [result.output.path,'--carrier-mode','workspace','--package-parent',result.source.carrier,'--package-parent-workspaces','all','--workspace-id',result.output.workspaceId,'--workspace-target',result.output.workspaceTarget,'--output-dir','<new-output-dir>',...targetArgs]),
+        independentRoot: projectPortableCliOperation(runtime, 'handoff', [result.output.path,'--carrier-mode','workspace','--new-root','--workspace-id',result.output.workspaceId,'--workspace-target',result.output.workspaceTarget,'--output-dir','<new-output-dir>',...targetArgs]),
         boundary: 'Explicit alternative carrier intents only. Before choosing same-carrier continuation, verify that the predecessor path still has the recorded carrierSha256 and that the full predecessor working set is appropriate. A local copy does not select parentage, establish authority, or require producing a carrier when read-only work suffices.'
       }} : result;
       writeJson(io, output, parsed.flags.compact !== true);
@@ -393,8 +398,12 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
   if (parsed.command === 'read-content') {
     try {
       const sources = (runtime.contentSources || []).filter((source) => source?.status === 'ready');
-      const result = readCatalogContent(sources, parsed.flags.source, parsed.flags.path);
-      writeJson(io, result, parsed.flags.compact !== true);
+      const sectionRead = Object.hasOwn(parsed.flags,'section') || Object.hasOwn(parsed.flags,'expected-sha256');
+      if (sectionRead && (parsed.positionals.length || parsed.repeatedFlags.length || Object.keys(parsed.flags).some(k => !['source','path','section','expected-sha256','compact','content-sources','content-roots'].includes(k)) || typeof parsed.flags.source !== 'string' || typeof parsed.flags.path !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.flags['expected-sha256'] || ''))) {
+        writeJson(io, {status:'blocked',reasonCode:'section-read-arguments-invalid'}); return 2;
+      }
+      const result = readCatalogContent(sources, parsed.flags.source, parsed.flags.path, { section: parsed.flags.section, expectedSha256: parsed.flags['expected-sha256'] });
+      writeJson(io, projectTargetMethodRead(result,runtime,parsed.flags), parsed.flags.compact !== true);
       return result.status === 'ready' ? 0 : 2;
     } catch (error) {
       io.error(JSON.stringify({ command: parsed.command, error: String(error?.message || error) }, null, 2));
@@ -505,7 +514,7 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
     const materializationStartedAt = timingEnabled ? monotonicNowMs() : 0;
     let output = commonPathOutput || result;
     if (parsed.command === 'manufacture-handoff-package') {
-      output = await materializeHandoffManufactureCliOutput(result, parsed.flags);
+      output = await materializeHandoffManufactureCliOutput(result, parsed.flags, parsed.targetMethod);
     } else if (parsed.command === 'project-grounding-readiness' && (parsed.flags.continue || parsed.flags['materialize-workspace'] || parsed.flags['workspace-output'])) {
       output = await materializeGroundWorkspaceCliOutput(output, operationInput, parsed.flags);
     } else if (parsed.command === 'build-runtime-package' && parsed.flags.output) {
@@ -517,6 +526,7 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
       output = await materializeCliArtifactSetResult(result, parsed.flags, { bundlePrimary: parsed.command === 'export-live-lineage' });
     } else if (parsed.command === 'process-live-turn' && parsed.flags.output && result.status !== 'blocked') {
       const outputPath = path.resolve(String(parsed.flags.output));
+      assertPortableOutputPath(path.basename(outputPath),{absolutePath:outputPath});
       const stateBytes = `${JSON.stringify(result.state, null, 2)}\n`;
       await mkdir(path.dirname(outputPath), { recursive: true });
       await writeFile(outputPath, stateBytes, 'utf8');
@@ -539,6 +549,7 @@ export async function runPortableCli(argv = process.argv.slice(2), io = console,
     io.error(JSON.stringify({
       schema: 'tiinex.portable.cli.error.v1',
       error: String(error?.message || error),
+      ...(error?.pathPortability ? {status:'blocked',filenamePortability:error.pathPortability,nextAction:error.pathPortability.nextAction}:{}),
       command: parsed.command
     }, null, 2));
     return 1;

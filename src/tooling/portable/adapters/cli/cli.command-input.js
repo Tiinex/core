@@ -1,3 +1,4 @@
+import { isZipTransportPath } from '../../handoff/carrierTransportFilename.js';
 import { markPortableBootstrapCanonicalSource } from '../../providers/schema.bootstrap.provenance.js';
 import { projectPortableSchemaRegistryMaterial } from '../../schema/registry.material.js';
 import { readFile } from 'node:fs/promises';
@@ -562,6 +563,7 @@ const LEGACY_TOPICS_GROUNDING_COMMANDS = new Set(['inspect', 'audit', 'project-o
 
 async function loadCliExplicitMaterial(targets = [], command = '', flags = {}, loadOptions = {}) {
   const loaded = [];
+  loadOptions = {...loadOptions, carrierObservations: new Map()};
   for (const target of targets) {
     loaded.push(await loadNodePortableInput([target], cliGroundingLoadOptions(target, command, flags, loadOptions)));
   }
@@ -576,7 +578,7 @@ function cliGroundingLoadOptions(target = '', command = '', flags = {}, loadOpti
   if (!LEGACY_TOPICS_GROUNDING_COMMANDS.has(normalizedCommand)) return loadOptions;
   if (Boolean(flags['include-legacy-topics'])) return loadOptions;
   const normalized = path.resolve(String(target || '')).replace(/\\/g, '/');
-  if (/\.zip$/i.test(normalized)) return loadOptions;
+  if (isZipTransportPath(normalized)) return loadOptions;
   if (/(?:^|\/)\.topics\/development(?:\/|$)/.test(normalized)) return loadOptions;
   const prefix = normalized.endsWith('/.topics') ? 'development' : '.topics/development';
   return { ...loadOptions, excludePathPrefixes: [prefix] };

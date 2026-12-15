@@ -1,3 +1,4 @@
+import { assertPortableOutputPath } from '../../../workspaces/path.portability.js';
 import { crc32 as nativeCrc32 } from 'node:zlib';
 
 export function createDeterministicStoredZip(entries = []) {
@@ -8,6 +9,7 @@ export function createDeterministicStoredZip(entries = []) {
   const duplicate = normalized.find((entry, index) => index > 0 && entry.name === normalized[index - 1].name);
   if (duplicate) throw new Error(`portable.zip.path.duplicate:${duplicate.name}`);
 
+  for (const entry of normalized) assertPortableOutputPath(entry.name);
   const localParts = [];
   const centralParts = [];
   let offset = 0;
