@@ -17,9 +17,14 @@ export function projectLocalWorkspaceMaintenance({ members, request }) {
   const findings=[], original=new Map(), texts=new Map(members);
   const issue=(code,path,detail={})=>findings.push({severity:'error',code:`portable.maintain.${code}`,path,...detail});
   const parseTrace=(p,text)=>{
-    if(!hasTiinexEnvelopeFirstLine(text)) {issue('unrecognized-trace',p);return null;}
+    // Outside the owned .topics surface, a trace-shaped fixture/example may
+    // deliberately be incomplete. Keep its exact text in the reference
+    // inventory; it is not editable semantic material. Malformed owned
+    // traces remain a blocker, and valid traces still participate in closure.
+    const unrecognized=()=>{if(p.startsWith('.topics/'))issue('unrecognized-trace',p);return null;};
+    if(!hasTiinexEnvelopeFirstLine(text)) return unrecognized();
     const parsed=parseArtifactMarkdown(text);
-    if(!parsed.envelope.current.schema.id.startsWith('tiinex.') || !parsed.envelope.current.createdAt || !parsed.body.title) {issue('unrecognized-trace',p);return null;}
+    if(!parsed.envelope.current.schema.id.startsWith('tiinex.') || !parsed.envelope.current.createdAt || !parsed.body.title) return unrecognized();
     return {path:p,text,parsed,localParent:localParentPath(p,parsed),self:canonicalC14nV2SelfState(text).state};
   };
   for(const [p,text] of members)if(p.endsWith('.trace.md')){const a=parseTrace(p,text);if(a)original.set(p,a);}

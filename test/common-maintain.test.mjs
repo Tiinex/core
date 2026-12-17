@@ -84,3 +84,21 @@ test('maintenance surfaces existing ordinary link candidates on actual body chan
  await f.apply(pre);const after=await f.inventory();assert.equal(after['README.md'],before['README.md']);assert.equal(after[b],before[b]);
  const same=await f.maintain({request:await f.request({revise:[{path:a,body:d}]})});assert.equal(same.bodyReferences,undefined);assert.deepEqual(same.changes,[]);
 });
+
+
+test('incomplete trace-shaped fixtures outside .topics remain ordinary reference material; owned malformed traces still block',async t=>{
+ const f=await fixture(t),a=await f.create('A','Retained value.'),b=await f.create('B','Retired duplicate.');
+ const fixturePath='test/fixtures/incomplete.fixture.trace.md';await mkdir(path.join(f.root,'test/fixtures'),{recursive:true});
+ const incomplete='# Continuity Context\n\n- Current\n  - Current Schema: tiinex.annotation.v1\n\n---\n\n## Example\n';
+ await f.write(fixturePath,incomplete);const before=await f.inventory();
+ const pre=await f.maintain({remove:b,keep:a});assert.equal(pre.status,'qualified-preflight',JSON.stringify(pre.findings));assert.deepEqual(await f.inventory(),before);
+ await f.write(fixturePath,incomplete+'\n[Still referenced](../../'+b+')\n');code(await f.maintain({remove:b,keep:a}),'surviving-local-reference');
+ await f.write(fixturePath,incomplete);const owned='.topics/probes/broken.trace.md';await f.write(owned,incomplete);code(await f.maintain({remove:b,keep:a}),'unrecognized-trace');await rm(path.join(f.root,owned));
+ const fresh=await f.maintain({remove:b,keep:a});assert.equal(fresh.status,'qualified-preflight');await f.apply(fresh);assert.equal(await f.read(fixturePath),incomplete);assert.equal((await f.inventory())[fixturePath],before[fixturePath]);
+});
+
+test('reference inventory handles escaped source literals without overlapping backtracking', async()=>{
+  const {projectResolvableNonMarkdownReferences: scan}=await import('../src/tooling/portable/adapters/node/asset.relocation.inspect.js');
+  const source='"'+'\\'.repeat(100)+'\n"../asset.png"';
+  assert.ok(scan(source,'src/probe.js').has('asset.png'));
+});

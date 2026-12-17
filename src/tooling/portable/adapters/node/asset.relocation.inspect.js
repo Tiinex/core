@@ -107,7 +107,7 @@ export function hasResolvableNonMarkdownReference(content,sourcePath,assetPath) 
 export function projectResolvableNonMarkdownReferences(content,sourcePath) {
   const targets=new Set();
   const sourceDir=path.posix.dirname(sourcePath);
-  const literals=/(?:["'`])((?:\\.|[^"'`\r\n]){1,1024})(?:["'`])/g;
+  const literals=/(?:["'`])((?:\\.|[^\\"'`\r\n]){1,1024})(?:["'`])/g;
   for (const match of String(content).matchAll(literals)) {
     let token=match[1].trim();
     if(!token || token.includes('\\') || /[{}<>]/.test(token) || /^[a-z][a-z0-9+.-]*:/i.test(token))continue;
