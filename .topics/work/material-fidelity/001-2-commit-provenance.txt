@@ -1,0 +1,71 @@
+{
+  "schema": "tiinex.git.commit-provenance.v1",
+  "status": "ready",
+  "repositoryLabel": "Tiinex Core",
+  "title": "Tiinex: Update Tiinex Core",
+  "message": "Tiinex: Update Tiinex Core\n\nTiinex provenance\n\n└── .topics/\n    └── work/\n        └── material-fidelity/\n            ├── [+] [Handoff] 001-1-1-review-core-material-fix-and-pass-to-chrome.trace.md\n            ├── [+] [Handoff] 001-1-2-chrome-anchor-review-shared-material-handling.trace.md\n            ├── [+] [Evidence] 001-1-original-material-roundtrip-and-collector-reuse.trace.md\n            └── [+] [Task] 001-preserve-original-material-in-core.trace.md",
+  "tree": "└── .topics/\n    └── work/\n        └── material-fidelity/\n            ├── [+] [Handoff] 001-1-1-review-core-material-fix-and-pass-to-chrome.trace.md\n            ├── [+] [Handoff] 001-1-2-chrome-anchor-review-shared-material-handling.trace.md\n            ├── [+] [Evidence] 001-1-original-material-roundtrip-and-collector-reuse.trace.md\n            └── [+] [Task] 001-preserve-original-material-in-core.trace.md",
+  "entries": [
+    {
+      "status": "added",
+      "statusCode": "+",
+      "statusLabel": "Added",
+      "path": ".topics/work/material-fidelity/001-1-1-review-core-material-fix-and-pass-to-chrome.trace.md",
+      "previousPath": "",
+      "schemaId": "tiinex.handoff.v1",
+      "schemaLabel": "Handoff"
+    },
+    {
+      "status": "added",
+      "statusCode": "+",
+      "statusLabel": "Added",
+      "path": ".topics/work/material-fidelity/001-1-2-chrome-anchor-review-shared-material-handling.trace.md",
+      "previousPath": "",
+      "schemaId": "tiinex.handoff.v1",
+      "schemaLabel": "Handoff"
+    },
+    {
+      "status": "added",
+      "statusCode": "+",
+      "statusLabel": "Added",
+      "path": ".topics/work/material-fidelity/001-1-original-material-roundtrip-and-collector-reuse.trace.md",
+      "previousPath": "",
+      "schemaId": "tiinex.evidence.v1",
+      "schemaLabel": "Evidence"
+    },
+    {
+      "status": "added",
+      "statusCode": "+",
+      "statusLabel": "Added",
+      "path": ".topics/work/material-fidelity/001-preserve-original-material-in-core.trace.md",
+      "previousPath": "",
+      "schemaId": "tiinex.task.v1",
+      "schemaLabel": "Task"
+    }
+  ],
+  "counts": {
+    "added": 4,
+    "modified": 0,
+    "deleted": 0,
+    "renamed": 0,
+    "total": 4
+  },
+  "boundary": {
+    "projectionOnly": true,
+    "source": "git-index",
+    "workingTreeContentRead": false,
+    "deletedContentSource": "HEAD",
+    "addedModifiedRenamedContentSource": "index",
+    "gitMutation": false,
+    "remoteWrite": false,
+    "schemaLabelPresentationOnly": true,
+    "semanticAuthority": false,
+    "currentnessAuthority": false
+  },
+  "source": {
+    "kind": "git-index",
+    "root": "/tmp/collector-work/stage-check",
+    "stagedChangeCount": 14,
+    "projectedTraceCount": 4
+  }
+}

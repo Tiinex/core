@@ -51,7 +51,10 @@ export function manufactureHandoffPackageV1Direct(input = {}, options = {}) {
       continue;
     }
     const prefix = `${packageDimension}-${workspaceIndex + 3}`;
-    const slug = safeToken(workspaceId);
+    const token = safeToken(workspaceId);
+    // The local filename coordinate must end before a descriptive slug, even
+    // when the declared Workspace identity itself starts with a digit.
+    const slug = /^\d/.test(token) ? `workspace-${token}` : token;
     const artifactPath = `${prefix}-${slug}.workspace.md`;
     const archivePath = `${prefix}-${slug}.workspace.zip`;
     const archiveBytes = createDeterministicStoredZip(entries.map((entry) => ({ name: normalizePath(entry.path), data: packageFileBytes(entry) })));

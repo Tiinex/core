@@ -196,7 +196,7 @@ export function createPortablePackageOperationEntries({ operation, wrapPortableR
   }),
   'project-staged-validation': operation({
     name: 'project-staged-validation',
-    description: 'Validate explicit staged Tiinex paths plus only their required loaded local Parent closure without auditing unrelated non-staged artifacts.',
+    description: 'Validate explicit staged Tiinex paths plus only their required local Parent closure and explicit pinned Parent reads without auditing unrelated non-staged artifacts.',
     safety: 'planning-only-read-only',
     inputSchema: 'tiinex.portable.input.v1',
     handler: (input = {}) => wrapPortableResult('project-staged-validation', projectPortableStagedValidation(input))

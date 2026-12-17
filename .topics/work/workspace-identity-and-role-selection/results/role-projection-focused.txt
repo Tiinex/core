@@ -1,0 +1,136 @@
+TAP version 13
+# Subtest: bootstrap-only carrier exposes reusable Entries and renders qualified Start intent without inventing Workspace authority
+ok 1 - bootstrap-only carrier exposes reusable Entries and renders qualified Start intent without inventing Workspace authority
+  ---
+  duration_ms: 157.909772
+  type: 'test'
+  ...
+# Subtest: bootstrap-only cannot claim purpose grounding from absent reusable content sources
+ok 2 - bootstrap-only cannot claim purpose grounding from absent reusable content sources
+  ---
+  duration_ms: 45.150514
+  type: 'test'
+  ...
+# Subtest: Guided Entry mode catalog uses reusable content sources and remains transport-only
+ok 3 - Guided Entry mode catalog uses reusable content sources and remains transport-only
+  ---
+  duration_ms: 60.174225
+  type: 'test'
+  ...
+# Subtest: Guided Entry catalog separates WHAT purpose Entries from WHERE Target Entries and composes a selected target
+ok 4 - Guided Entry catalog separates WHAT purpose Entries from WHERE Target Entries and composes a selected target
+  ---
+  duration_ms: 88.061486
+  type: 'test'
+  ...
+# Subtest: Core renders Session Entry grounding obligations without VS Code semantics
+ok 5 - Core renders Session Entry grounding obligations without VS Code semantics
+  ---
+  duration_ms: 74.692583
+  type: 'test'
+  ...
+# Subtest: EXPLORE requires current cross-Workspace grounding before participant-facing directions
+ok 6 - EXPLORE requires current cross-Workspace grounding before participant-facing directions
+  ---
+  duration_ms: 40.237213
+  type: 'test'
+  ...
+# Subtest: Guided Entry renders canonical cold-start shell plus RESUME intent and session context
+ok 7 - Guided Entry renders canonical cold-start shell plus RESUME intent and session context
+  ---
+  duration_ms: 49.009212
+  type: 'test'
+  ...
+# Subtest: Guided Entry rejects duplicate Primary Role participant and missing CUSTOM instruction
+ok 8 - Guided Entry rejects duplicate Primary Role participant and missing CUSTOM instruction
+  ---
+  duration_ms: 89.515681
+  type: 'test'
+  ...
+# Subtest: Guided Entry uses a commit-pinned external Role reference only when the Role is not carried
+ok 9 - Guided Entry uses a commit-pinned external Role reference only when the Role is not carried
+  ---
+  duration_ms: 90.525372
+  type: 'test'
+  ...
+# Subtest: Guided Entry deduplicates Roles by exact identity rather than human label alone
+ok 10 - Guided Entry deduplicates Roles by exact identity rather than human label alone
+  ---
+  duration_ms: 37.757989
+  type: 'test'
+  ...
+# Subtest: routed carrier independent Guided Entry applies selected Anchor session Role without activating Sigma Handoff
+ok 11 - routed carrier independent Guided Entry applies selected Anchor session Role without activating Sigma Handoff
+  ---
+  duration_ms: 35.671657
+  type: 'test'
+  ...
+# Subtest: draft/local Role remains usable for exact Guided Entry role selection without granting implicit holder authority
+ok 12 - draft/local Role remains usable for exact Guided Entry role selection without granting implicit holder authority
+  ---
+  duration_ms: 71.342183
+  type: 'test'
+  ...
+# Subtest: draft/local Role cannot bypass explicit assignment-mode restrictions
+ok 13 - draft/local Role cannot bypass explicit assignment-mode restrictions
+  ---
+  duration_ms: 36.623145
+  type: 'test'
+  ...
+# Subtest: Guided Entry refuses a carried Role that forbids explicit-session even when selected as Primary
+ok 14 - Guided Entry refuses a carried Role that forbids explicit-session even when selected as Primary
+  ---
+  duration_ms: 36.293356
+  type: 'test'
+  ...
+# Subtest: Guided Entry never mistakes participant context for Primary Role assignment
+ok 15 - Guided Entry never mistakes participant context for Primary Role assignment
+  ---
+  duration_ms: 37.73328
+  type: 'test'
+  ...
+# Subtest: Guided Entry qualifies explicit chat-operator Sigma participation without assuming it from one contextual participant
+ok 16 - Guided Entry qualifies explicit chat-operator Sigma participation without assuming it from one contextual participant
+  ---
+  duration_ms: 74.523568
+  type: 'test'
+  ...
+# Subtest: Guided Entry rejects nonauthorized, ambiguous, and unqualified operator participation
+ok 17 - Guided Entry rejects nonauthorized, ambiguous, and unqualified operator participation
+  ---
+  duration_ms: 108.254114
+  type: 'test'
+  ...
+# Subtest: Start owns the qualified Guided Entry selection rules absent from the compact operator transport
+ok 18 - Start owns the qualified Guided Entry selection rules absent from the compact operator transport
+  ---
+  duration_ms: 0.875783
+  type: 'test'
+  ...
+# Subtest: qualified Role locator emitted by Tooling roundtrips as exact carried Role input, including duplicate and conflict negatives
+ok 19 - qualified Role locator emitted by Tooling roundtrips as exact carried Role input, including duplicate and conflict negatives
+  ---
+  duration_ms: 236.802103
+  type: 'test'
+  ...
+# Subtest: Guided Entry session Role projection exposes current leaves and never leaks .schemas Role material
+ok 20 - Guided Entry session Role projection exposes current leaves and never leaks .schemas Role material
+  ---
+  duration_ms: 32.926492
+  type: 'test'
+  ...
+# Subtest: one Core Party catalog discovers exact Role leaves in a selected carrier and local Workspace, without shipping Roles
+ok 21 - one Core Party catalog discovers exact Role leaves in a selected carrier and local Workspace, without shipping Roles
+  ---
+  duration_ms: 7707.578027
+  type: 'test'
+  ...
+1..21
+# tests 21
+# suites 0
+# pass 21
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 8485.248988

@@ -1,0 +1,5 @@
+b52581436e8aa93e8fe87c77652b932332160f56990c862599c7ad56a616534b  src/adapters/archive/archive.adapter.js
+8ab16ebd79232a2877ba2bc0fbfca00d948af632c3b2430bc9ad2c6545295a95  src/export/tree.bundle.js
+3e541ae9e341404b1388c1c77bb21278365ec2903a2664bfc2558cfdd7d15de5  src/public/index.js
+b0acd31b9f695c12539e770b58d35e0ae3e60199fbfa68b1b1e6ade2e7a6745c  src/material/material.bytes.js
+fafc85104fb60a354d380030ed3733ba1b01cd582a300aefd168e2b12f99ac2c  test/material-byte-roundtrip.test.mjs

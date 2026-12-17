@@ -1,0 +1,43 @@
+{
+  "fixture": "/tmp/core-chrome-audit/001-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-live-workspace.zip",
+  "sha256": "5dba46b1e8820a4028fca3ae18ad8e9593affa57d4eb3f1c7ad1a006c2ee7887",
+  "original": 46,
+  "exported": 46,
+  "exact": 46,
+  "status": "ready",
+  "errors": [],
+  "mismatches": [],
+  "extra": [],
+  "findings": []
+}
+{
+  "fixture": "/tmp/core-chrome-audit/001-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-neutral-material-fixture.zip",
+  "sha256": "c86cff49b6d8d59c686faa9f36776db47d2e96f7b6452fc8bd4b42344cc39ae3",
+  "original": 10,
+  "exported": 10,
+  "exact": 10,
+  "status": "ready",
+  "errors": [],
+  "mismatches": [],
+  "extra": [],
+  "findings": []
+}
+{
+  "fixture": "/mnt/data/tiinex-cultivation-evolution-001.zip",
+  "sha256": "e19d507fe7c1e93b0f53f7aa48edc6d8b9898196a912eba49d09c564b05f0eac",
+  "original": 340,
+  "exported": 340,
+  "exact": 340,
+  "status": "ready",
+  "errors": [],
+  "mismatches": [],
+  "extra": [],
+  "findings": []
+}
+collision {"status":"degraded","files":["a.bin","a.duplicate-1.bin","a.duplicate-1.bin"],"inspection":{"schema":"tiinex.export.tree.bundle.inspection.v1","status":"invalid","counts":{"files":3,"findings":1,"errors":1,"warnings":0},"findings":[{"severity":"error","code":"export.tree.file.path-duplicate","message":"Tree export file path is duplicated.","path":"a.duplicate-1.bin"}]}}
+async reader { state: 'mismatch' }
+path policy {"input":" leading.txt","output":["leading.txt"],"status":"ready","findings":[]}
+path policy {"input":"dir/ leading.txt","output":["dir/leading.txt"],"status":"ready","findings":[]}
+path policy {"input":"dir/a:b.txt","output":["dir/a_b.txt"],"status":"ready","findings":[]}
+path policy {"input":"dir/trailing.txt ","output":["dir/trailing.txt"],"status":"ready","findings":[]}
+path policy {"input":"folder/empty.txt","output":["folder/empty.txt"],"status":"ready","findings":[]}

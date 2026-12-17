@@ -1,0 +1,172 @@
+TAP version 13
+# Subtest: Pinned GitHub Parent is qualified with exact host-read bytes and no false parent-unresolved warning
+ok 1 - Pinned GitHub Parent is qualified with exact host-read bytes and no false parent-unresolved warning
+  ---
+  duration_ms: 45.226714
+  type: 'test'
+  ...
+# Subtest: No remote bytes, wrong host hash and wrong commit are never promoted to Parent authority
+ok 2 - No remote bytes, wrong host hash and wrong commit are never promoted to Parent authority
+  ---
+  duration_ms: 39.815398
+  type: 'test'
+  ...
+# Subtest: A self-valid but different published Parent is rejected by child target integrity
+ok 3 - A self-valid but different published Parent is rejected by child target integrity
+  ---
+  duration_ms: 19.356674
+  type: 'test'
+  ...
+# Subtest: Cross-Workspace picker can propose a Core-qualified pinned URL reparent without modifying Parent
+ok 4 - Cross-Workspace picker can propose a Core-qualified pinned URL reparent without modifying Parent
+  ---
+  duration_ms: 14.828393
+  type: 'test'
+  ...
+# Subtest: Staged validation requests only required pinned Parents and reuses editor qualification
+ok 5 - Staged validation requests only required pinned Parents and reuses editor qualification
+  ---
+  duration_ms: 37.2574
+  type: 'test'
+  ...
+# Subtest: Tiinex Markdown ingress is declared only by the first-line Continuity Context envelope marker
+ok 6 - Tiinex Markdown ingress is declared only by the first-line Continuity Context envelope marker
+  ---
+  duration_ms: 0.78937
+  type: 'test'
+  ...
+# Subtest: editor assistance ignores ordinary Markdown before audit, lineage and schema validation
+ok 7 - editor assistance ignores ordinary Markdown before audit, lineage and schema validation
+  ---
+  duration_ms: 2.73202
+  type: 'test'
+  ...
+# Subtest: editor assistance still validates malformed Markdown that explicitly declares the Tiinex envelope marker
+ok 8 - editor assistance still validates malformed Markdown that explicitly declares the Tiinex envelope marker
+  ---
+  duration_ms: 11.791633
+  type: 'test'
+  ...
+# Subtest: staged validation ignores ordinary Markdown but includes malformed first-line Tiinex artifacts
+ok 9 - staged validation ignores ordinary Markdown but includes malformed first-line Tiinex artifacts
+  ---
+  duration_ms: 3.808985
+  type: 'test'
+  ...
+# Subtest: ordinary material roundtrip retains exact bytes independently of previews and JSON projection
+ok 10 - ordinary material roundtrip retains exact bytes independently of previews and JSON projection
+  ---
+  duration_ms: 78.534493
+  type: 'test'
+  ...
+# Subtest: no store: only independently matching bytes are available; missing material is reported
+ok 11 - no store: only independently matching bytes are available; missing material is reported
+  ---
+  duration_ms: 23.431258
+  type: 'test'
+  ...
+# Subtest: reader scope and byte identity do not leak across stores, and mutable outputs cannot corrupt custody
+ok 12 - reader scope and byte identity do not leak across stores, and mutable outputs cannot corrupt custody
+  ---
+  duration_ms: 0.419612
+  type: 'test'
+  ...
+# Subtest: current edited text is exported rather than silently reverting to its source bytes
+ok 13 - current edited text is exported rather than silently reverting to its source bytes
+  ---
+  duration_ms: 33.088323
+  type: 'test'
+  ...
+# Subtest: mutating a manufactured raw byte file is detected by existing tree ZIP inspection
+ok 14 - mutating a manufactured raw byte file is detected by existing tree ZIP inspection
+  ---
+  duration_ms: 23.463096
+  type: 'test'
+  ...
+# Subtest: legacy preview-only binary is not silently serialized as original text; authored empty text remains valid
+ok 15 - legacy preview-only binary is not silently serialized as original text; authored empty text remains valid
+  ---
+  duration_ms: 0.63659
+  type: 'test'
+  ...
+# Subtest: real Capture fixture: exact qualified ordinary tree members
+ok 16 - real Capture fixture: exact qualified ordinary tree members
+  ---
+  duration_ms: 2958.713504
+  type: 'test'
+  ...
+# Subtest: a custom collector can supply ordinary material without archive intake or a lifecycle pipeline
+ok 17 - a custom collector can supply ordinary material without archive intake or a lifecycle pipeline
+  ---
+  duration_ms: 1.239871
+  type: 'test'
+  ...
+# Subtest: Node Buffer inputs are copied into custody, not retained as mutable slice aliases
+ok 18 - Node Buffer inputs are copied into custody, not retained as mutable slice aliases
+  ---
+  duration_ms: 0.216777
+  type: 'test'
+  ...
+# Subtest: a collector without a declared text baseline does not implicitly grant a preview edit authority
+ok 19 - a collector without a declared text baseline does not implicitly grant a preview edit authority
+  ---
+  duration_ms: 0.750041
+  type: 'test'
+  ...
+# Subtest: custom collection can coexist with a populated local project using existing scoped commit mechanics
+ok 20 - custom collection can coexist with a populated local project using existing scoped commit mechanics
+  ---
+  duration_ms: 41.361845
+  type: 'test'
+  ...
+# Subtest: literal archive and collector paths preserve whitespace and \#; portability renames are explicit
+ok 21 - literal archive and collector paths preserve whitespace and \#; portability renames are explicit
+  ---
+  duration_ms: 2.093569
+  type: 'test'
+  ...
+# Subtest: collision allocation reserves real names before allocating generated names
+ok 22 - collision allocation reserves real names before allocating generated names
+  ---
+  duration_ms: 0.4444
+  type: 'test'
+  ...
+# Subtest: STORE checks exact payload CRC while preserving verified siblings
+ok 23 - STORE checks exact payload CRC while preserving verified siblings
+  ---
+  duration_ms: 5.788881
+  type: 'test'
+  ...
+# Subtest: DEFLATE validates CRC, actual size and accepts streaming descriptor writers
+ok 24 - DEFLATE validates CRC, actual size and accepts streaming descriptor writers
+  ---
+  duration_ms: 27.894119
+  type: 'test'
+  ...
+# Subtest: local name mismatch and central directory corruption do not produce records
+ok 25 - local name mismatch and central directory corruption do not produce records
+  ---
+  duration_ms: 1.150295
+  type: 'test'
+  ...
+# Subtest: ambiguous duplicate normalized paths cannot select an arbitrary member
+ok 26 - ambiguous duplicate normalized paths cannot select an arbitrary member
+  ---
+  duration_ms: 0.885225
+  type: 'test'
+  ...
+# Subtest: structural carrier claim survives failed marker payloads and renamed file
+ok 27 - structural carrier claim survives failed marker payloads and renamed file
+  ---
+  duration_ms: 1.766765
+  type: 'test'
+  ...
+1..27
+# tests 27
+# suites 0
+# pass 27
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4109.976167

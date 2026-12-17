@@ -3,6 +3,7 @@ import { planPortableHostAction } from '../host/tool.bindings.js';
 import { sha256Hex, utf8Bytes } from '../../../export/package.bytes.js';
 
 const PINNED = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/blob\/([a-f0-9]{40})\/(\.topics\/(?:[\w.-]+\/)*[\w.-]+\.trace\.md)$/i;
+export const isPinnedEditorParentTarget = value => PINNED.test(String(value || ''));
 const TOOL = Object.freeze({ id: 'vscode-github-pinned-read', name: 'GitHub repository file read', capabilities: ['repositoryRead'] });
 
 /** Explicit host-read bytes only. A URL, local Git object, hash claim or

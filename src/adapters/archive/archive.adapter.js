@@ -1,3 +1,4 @@
+import { materialByteReference } from '../../material/material.bytes.js';
 import { isZipTransportPath } from '../../tooling/portable/handoff/carrierTransportFilename.js';
 import { AdapterAvailability, makeAdapterDefinition, makeAdapterResult } from '../adapter.contracts.js';
 import { createRecordFromMarkdown } from '../../artifacts/artifact.record.js';
@@ -48,8 +49,8 @@ export function createArchiveAdapter() {
 }
 
 export function safeArchivePath(value = '', options = {}) {
-  const raw = String(value || '').replace(/\\/g, '/').trim();
-  if (!raw || raw.includes('\0') || raw.startsWith('/') || /^[A-Za-z]:\//.test(raw)) return '';
+  const raw = String(value || '').replace(/\\/g, '/');
+  if (!raw || raw.includes('\0') || raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) return '';
   const segments = raw.split('/').filter((segment) => segment && segment !== '.');
   if (!segments.length || segments.some((segment) => segment === '..')) return '';
   if (options.excludeRepositoryInternals && (segments[0] === '.git' || segments[0] === '.mirrors')) return '';
@@ -123,6 +124,7 @@ export async function decodeZipBufferEntries(zipBuffer, options = {}) {
       warnings.push({ code: 'archive.unsafe-path-skipped', ref: central.name, message: 'Unsafe archive path skipped.' });
       continue;
     }
+    if (central.name !== path) warnings.push({ code: 'archive.path-normalized', ref: central.name, path, message: 'Archive member path normalized for local material.' });
     try {
       if (pathCounts.get(path) !== 1) throw new Error('zip.entry-path-ambiguous');
       let compressed = readLocalFileData(bytes, central);
@@ -277,12 +279,12 @@ export async function materializeArchiveFiles(files = [], options = {}) {
         if (entry.kind === 'control') {
           continue;
         } else if (entry.kind === 'workspace') {
-          workspaceEntries.push(workspaceEntryFromImportEntry(entry));
+          workspaceEntries.push(workspaceEntryFromImportEntry(entry, options));
         } else if (entry.kind === 'record') {
-          records.push(createRecordFromMarkdown(entry.content || '', { path: entry.path, name: fileName(entry.path), sourceMode: options.sourceMode || 'archive-local' }));
+          records.push({ ...createRecordFromMarkdown(entry.content || '', { path: entry.path, name: fileName(entry.path), sourceMode: options.sourceMode || 'archive-local' }), ...rawMaterialProjection(entry, options, true) });
         } else if (entry.kind === 'asset') {
           {
-          const asset = assetFromImportEntry(entry);
+          const asset = assetFromImportEntry(entry, options);
           if (asset.previewState && asset.previewState !== 'available') diagnostics.previewOmittedCount += 1;
           assets.push(asset);
         }
@@ -309,19 +311,20 @@ export async function materializeArchiveFiles(files = [], options = {}) {
   });
 }
 
-export function workspaceEntryFromImportEntry(entry = {}) {
+export function workspaceEntryFromImportEntry(entry = {}, options = {}) {
   const markdown = String(entry.content || '');
   return {
     schema: 'tiinex.workspace.import.v1',
     path: entry.path || 'workspace.workspace.md',
     title: workspaceTitleFromMarkdown(markdown) || fileName(entry.path || 'workspace.workspace.md'),
     markdown,
+    ...rawMaterialProjection(entry, options, true),
     sourceMode: entry.source || 'zip',
     boundary: 'browser-local workspace import candidate; open/merge decision belongs to workspace lifecycle/UI'
   };
 }
 
-export function assetFromImportEntry(entry = {}) {
+export function assetFromImportEntry(entry = {}, options = {}) {
   const path = entry.path || 'asset';
   const size = Number(entry.size || entry.bytes?.byteLength || 0);
   const type = entry.type || mimeTypeForPath(path);
@@ -339,9 +342,15 @@ export function assetFromImportEntry(entry = {}) {
     content: textPreview,
     dataUrl,
     previewState,
+    ...rawMaterialProjection(entry, options),
     sourceMode: entry.source || 'zip',
     source: { kind: 'local-session', adapterId: 'archive', sourceKind: 'archive.zip', boundary: 'browser-local archive asset; no GitHub provenance inferred' }
   };
+}
+
+function rawMaterialProjection(entry, options, text = false) {
+  if (!(entry.bytes instanceof Uint8Array)) return {};
+  return { rawMaterial: materialByteReference(entry.bytes, options.materialStore, text ? entry.content ?? '' : undefined) };
 }
 
 export function workspaceTitleFromMarkdown(markdown = '') {

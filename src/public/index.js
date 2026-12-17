@@ -59,3 +59,5 @@ export {
   HANDOFF_CARRIER_CONTINUATION_PROJECTION_SCHEMA_ID,
   projectHandoffCarrierContinuation
 } from '../tooling/portable/handoff/carrierContinuationProjection.js';
+
+export { materialByteReference, matchesMaterialBytes, readMaterialBytes, createMemoryMaterialStore } from '../material/material.bytes.js';

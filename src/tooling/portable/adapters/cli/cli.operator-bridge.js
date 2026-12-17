@@ -13,7 +13,8 @@ export async function prepareOperatorBridgeCliInput(command = '', material = {},
   }
   if (command === 'project-staged-validation') {
     const staged = await readOptionalJson(flags.staged || flags.paths);
-    return { input: { ...material, stagedPaths: staged.stagedPaths || staged.paths || (Array.isArray(staged) ? staged : []) }, options: {} };
+    const parentRepositoryReads = flags['parent-repository-reads'] ? await readOptionalJson(flags['parent-repository-reads']) : [];
+    return { input: { ...material, stagedPaths: staged.stagedPaths || staged.paths || (Array.isArray(staged) ? staged : []), parentRepositoryReads }, options: {} };
   }
   return null;
 }

@@ -4,6 +4,7 @@ import { resolveLineage } from '../../../lineage/lineage.resolve.js';
 import { schemaIdForRecord } from '../../../schemas/schema.identity.js';
 import { projectQualifiedWorkspacePackageSources } from './workspacePackageSources.js';
 import { sectionField, sectionText } from './coldStartQualification.shared.js';
+import { parseRoleMaterial } from './coldStartQualification.materials.js';
 
 export const PORTABLE_WORKSPACE_SESSION_ROLE_PROJECTION_SCHEMA_ID = 'tiinex.portable.workspace-session-role-projection.v1';
 
@@ -55,6 +56,8 @@ export function projectSessionRoleMaterialForWorkspace(records, source, findings
       findings.push(finding('warning', 'portable.workspace-session-role.role-label-missing', 'A readable Role artifact was ignored because Role Identity does not expose an explicit Role Label.', { workspaceId, artifactPath }));
       continue;
     }
+    const canonical = parseRoleMaterial({ path: artifactPath, markdown: record.markdown })?.canonicalQualification;
+    const assignmentModes = canonical?.state === 'qualified' ? canonical.assignmentModes : [];
     roles.push(Object.freeze({
       id: `${workspaceId}::${artifactPath}`,
       target: `${workspaceId}::${artifactPath}`,
@@ -68,7 +71,9 @@ export function projectSessionRoleMaterialForWorkspace(records, source, findings
       artifactPath,
       schemaId: 'tiinex.party.role.v1',
       qualification: 'session-role-material',
-      schemaAuthority: 'identity-readable'
+      schemaAuthority: 'identity-readable',
+      assignmentQualification: canonical?.state === 'qualified' ? 'qualified' : 'unresolved',
+      assignmentModes: Object.freeze([...assignmentModes])
     }));
   }
 

@@ -1,0 +1,76 @@
+TAP version 13
+# Subtest: ordinary material roundtrip retains exact bytes independently of previews and JSON projection
+ok 1 - ordinary material roundtrip retains exact bytes independently of previews and JSON projection
+  ---
+  duration_ms: 40.746098
+  type: 'test'
+  ...
+# Subtest: no store: only independently matching bytes are available; missing material is reported
+ok 2 - no store: only independently matching bytes are available; missing material is reported
+  ---
+  duration_ms: 9.152368
+  type: 'test'
+  ...
+# Subtest: reader scope and byte identity do not leak across stores, and mutable outputs cannot corrupt custody
+ok 3 - reader scope and byte identity do not leak across stores, and mutable outputs cannot corrupt custody
+  ---
+  duration_ms: 0.383491
+  type: 'test'
+  ...
+# Subtest: current edited text is exported rather than silently reverting to its source bytes
+ok 4 - current edited text is exported rather than silently reverting to its source bytes
+  ---
+  duration_ms: 10.016827
+  type: 'test'
+  ...
+# Subtest: mutating a manufactured raw byte file is detected by existing tree ZIP inspection
+ok 5 - mutating a manufactured raw byte file is detected by existing tree ZIP inspection
+  ---
+  duration_ms: 10.119904
+  type: 'test'
+  ...
+# Subtest: legacy preview-only binary is not silently serialized as original text; authored empty text remains valid
+ok 6 - legacy preview-only binary is not silently serialized as original text; authored empty text remains valid
+  ---
+  duration_ms: 0.457603
+  type: 'test'
+  ...
+# Subtest: real Capture fixture: exact qualified ordinary tree members
+ok 7 - real Capture fixture: exact qualified ordinary tree members
+  ---
+  duration_ms: 3395.61306
+  type: 'test'
+  ...
+# Subtest: a custom collector can supply ordinary material without archive intake or a lifecycle pipeline
+ok 8 - a custom collector can supply ordinary material without archive intake or a lifecycle pipeline
+  ---
+  duration_ms: 1.920744
+  type: 'test'
+  ...
+# Subtest: Node Buffer inputs are copied into custody, not retained as mutable slice aliases
+ok 9 - Node Buffer inputs are copied into custody, not retained as mutable slice aliases
+  ---
+  duration_ms: 0.204299
+  type: 'test'
+  ...
+# Subtest: a collector without a declared text baseline does not implicitly grant a preview edit authority
+ok 10 - a collector without a declared text baseline does not implicitly grant a preview edit authority
+  ---
+  duration_ms: 0.806409
+  type: 'test'
+  ...
+# Subtest: custom collection can coexist with a populated local project using existing scoped commit mechanics
+ok 11 - custom collection can coexist with a populated local project using existing scoped commit mechanics
+  ---
+  duration_ms: 53.764399
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3663.665139

@@ -50,3 +50,13 @@ test('Cross-Workspace picker can propose a Core-qualified pinned URL reparent wi
  assert.equal(action.replacementMarkdown.includes(`Trace: [001-1-3-governing-project.trace.md](${url})`),true);
  assert.equal(canonicalC14nV2SelfState(action.replacementMarkdown).state,'verified');
 });
+
+test('Staged validation requests only required pinned Parents and reuses editor qualification',async()=>{
+ const {projectPortableStagedValidation}=await import('../src/tooling/portable/editor/staged.validation.js');
+ const inputs={records:[{path,markdown:childFor()},{path:'.topics/unrelated.trace.md',markdown:childFor(url.replace(commit,'b'.repeat(40)))}],stagedPaths:[path]};
+ const initial=projectPortableStagedValidation(inputs);
+ assert.deepEqual(initial.parentRepositoryTargets,[url]);assert.equal(initial.state,'blocked');
+ const verified=projectPortableStagedValidation({...inputs,parentRepositoryReads:[validRead]});
+ assert.equal(verified.state,'clean',JSON.stringify(verified.findings));assert.deepEqual(verified.closurePaths,[path]);
+ for(const read of [{...validRead,sha256:'0'.repeat(64)},{...validRead,commit:'a'.repeat(40)}])assert.equal(projectPortableStagedValidation({...inputs,parentRepositoryReads:[read]}).state,'blocked');
+});

@@ -67,6 +67,20 @@ test('direct Package V1 Workspace carrier is first-class pointerless transport w
   assert.doesNotMatch(human.normalInlineRouting.content, /Continue from:/i);
 });
 
+test('numeric Workspace identities remain exact while package filename coordinates stay unambiguous', () => {
+  const ids = ['111', '123-project'];
+  const targets = ids.map(workspaceId => ({ workspaceId, path: `.topics/.workspaces/${workspaceId}.workspace.md` }));
+  const result = manufactureHandoffPackageV1Direct({
+    carrierMode: 'workspace', carrierLineage: { dimension: '001', checkpointKind: 'progression' },
+    workspaceMaterializations: targets.map(({workspaceId, path}) => ({ id: workspaceId, entries: [finalizeFile({ path, mediaType:'text/markdown', content:workspaceMarkdown() })] })),
+    workspaceTargets: targets, additionalTransportFiles: [finalizeFile({ path:'runtime/tools/tiinex-portable.mjs', mediaType:'text/javascript', content:'export {};\n' })], requirements:{}, handoffRoutes:[]
+  });
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.inspection.workspaces.map(w => w.workspaceId), ids);
+  assert.deepEqual(result.inspection.workspaces.map(w => w.artifactPath), ['001-3-workspace-111.workspace.md', '001-4-workspace-123-project.workspace.md']);
+  assert.deepEqual(result.inspection.workspaces.map(w => w.innerPath), targets.map(t => t.path));
+});
+
 test('direct Package V1 bootstrap-only carrier stays material- and route-free with generic Core transport', () => {
   const bootstrapFile = finalizeFile({ path: 'runtime/tools/tiinex-portable.mjs', mediaType: 'text/javascript', content: 'export {};\n' });
   const result = manufactureHandoffPackageV1Direct({

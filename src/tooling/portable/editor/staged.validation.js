@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { hasTiinexEnvelopeFirstLine, parseArtifactMarkdown } from '../../../artifacts/artifact.parse.js';
 import { projectPortableEditorAssistance } from './editor.assistance.js';
+import { isPinnedEditorParentTarget } from './editor.externalParents.js';
 import { auditPortableRecord } from '../audit/audit.capability.js';
 
 export const PORTABLE_STAGED_VALIDATION_SCHEMA_ID = 'tiinex.portable.staged-validation.v1';
@@ -30,6 +31,7 @@ export function projectPortableStagedValidation(input = {}) {
   }
 
   const validationRecords = records.filter((record) => closure.has(norm(record.path)) || /\.schema\.md$/i.test(norm(record.path)));
+  const parentRepositoryTargets = unique([...closure].map(p => declaredParentTrace(byPath.get(p)?.markdown)).filter(isPinnedEditorParentTarget)).sort();
   const documents = [];
   const findings = [];
   for (const focusPath of [...closure].sort()) {
@@ -45,7 +47,7 @@ export function projectPortableStagedValidation(input = {}) {
         diagnostics: (audit.findings || []).filter((item) => item.severity !== 'info').map((item) => ({ ...item, line: null, locationState: 'unresolved', locationBasis: 'schema-definition-audit' }))
       };
     } else {
-      const projected = projectPortableEditorAssistance({ records: validationRecords, focusPath });
+      const projected = projectPortableEditorAssistance({ records: validationRecords, focusPath, parentRepositoryReads: (input.parentRepositoryReads || []).filter(read => read?.target === declaredParentTrace(record?.markdown)) });
       document = projected.documents?.[0];
     }
     if (!document) {
@@ -67,11 +69,12 @@ export function projectPortableStagedValidation(input = {}) {
     stagedTiinexPaths,
     ignoredStagedPaths,
     closurePaths: [...closure].sort(),
+    parentRepositoryTargets,
     documents,
     findings,
     blockingFindingCount: blockingFindings.length,
     operationBoundary: { sourceMutation: false, remoteWrite: false, gitMutation: false },
-    boundary: 'Validates only explicit staged Tiinex artifacts plus their required loaded local Parent closure. Unrelated non-staged defects are outside the gate; non-staged material may participate only as required validation authority or Parent closure.'
+    boundary: 'Validates only explicit staged Tiinex artifacts plus their required loaded local Parent closure and explicitly supplied immutable external Parent reads. Unrelated non-staged defects are outside the gate; non-staged material may participate only as required validation authority or Parent closure.'
   });
 }
 
@@ -82,10 +85,13 @@ function normalizeRecords(input = {}) {
 function isTiinexArtifact(markdown = '') { return hasTiinexEnvelopeFirstLine(markdown); }
 function localParentPath(childPath = '', markdown = '') {
   try {
-    const trace = String(parseArtifactMarkdown(markdown)?.envelope?.parent?.trace || '').trim();
+    const trace = declaredParentTrace(markdown);
     if (!trace || /^(?:https?:|github:|raw:)/i.test(trace)) return '';
     return norm(path.posix.join(path.posix.dirname(norm(childPath)), trace.replace(/\\/g, '/')));
   } catch { return ''; }
+}
+function declaredParentTrace(markdown = '') {
+  try { return String(parseArtifactMarkdown(markdown)?.envelope?.parent?.trace || '').trim(); } catch { return ''; }
 }
 function unique(values = []) { return [...new Set(values)]; }
 function norm(value = '') { return String(value || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, ''); }

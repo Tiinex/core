@@ -1,0 +1,1 @@
+Verified 56 exact Chrome WebCrypto byte receipts against Core references and scoped synchronous reader; missing and mutated values rejected. This is a local composition trial, not an installed Chrome integration.

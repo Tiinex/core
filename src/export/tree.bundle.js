@@ -1,3 +1,5 @@
+import { packageAssetBytes, packageFileByteView, sha256Hex, utf8Bytes } from './package.bytes.js';
+import { matchesMaterialBytes, readMaterialBytes } from '../material/material.bytes.js';
 import { buildRecordLogicalPathMap, recordLogicalPathFromMap } from '../workspaces/workspace.recordPaths.js';
 import { resolveTransportPlan } from '../sources/transport.levels.js';
 import { isWorkspaceRecord } from '../actions/record.actions.js';
@@ -15,20 +17,20 @@ export function buildWorkspaceTreeExportBundle(workspace = {}, input = {}) {
   const recordPathMap = buildRecordLogicalPathMap(records);
 
   if (includeWorkspaceEntries) {
-    for (const entry of collectWorkspaceTreeEntries(workspace, input, records)) {
-      const file = treeFileForWorkspaceEntry(entry, findings);
+    for (const entry of collectWorkspaceTreeEntries(workspace, input, records, findings)) {
+      const file = treeFileForWorkspaceEntry(entry, findings, input.materialReader);
       if (file) files.push(file);
     }
   }
 
   for (const record of records) {
     if (isWorkspaceRecord(record)) continue;
-    const file = treeFileForRecord(record, findings, recordPathMap);
+    const file = treeFileForRecord(record, findings, recordPathMap, input.materialReader);
     if (file) files.push(file);
   }
   if (includeAssets) {
     for (const asset of assets) {
-      const file = treeFileForAsset(asset, findings);
+      const file = treeFileForAsset(asset, findings, input.materialReader);
       if (file) files.push(file);
     }
   }
@@ -73,10 +75,11 @@ export function inspectTreeExportBundle(bundle = {}) {
   }
   const seen = new Set();
   for (const file of files) {
-    const path = normalizeTreePath(file.path || '');
-    if (!path) findings.push(treeFinding('error', 'export.tree.file.path-invalid', 'Tree export file has an invalid path.', { path: file.path || '' }));
+    const path = normalizeTreePath(file.path || '', { preserveFilename: true });
+    if (!path || path !== file.path) findings.push(treeFinding('error', 'export.tree.file.path-invalid', 'Tree export file has an invalid path.', { path: file.path || '' }));
     if (path && seen.has(path)) findings.push(treeFinding('error', 'export.tree.file.path-duplicate', 'Tree export file path is duplicated.', { path }));
     seen.add(path);
+    if (file.sha256 && (file.bytes !== packageFileByteView(file).byteLength || file.sha256 !== sha256Hex(packageFileByteView(file)))) findings.push(treeFinding('error', 'export.tree.file.bytes-mismatch', 'Tree file bytes no longer match their export representation.', { path }));
     if (isPackageEnvelopePath(path)) findings.push(treeFinding('error', 'export.tree.package-prefix.visible', 'Tree export path still contains a package envelope prefix.', { path }));
   }
   return Object.freeze({
@@ -88,27 +91,31 @@ export function inspectTreeExportBundle(bundle = {}) {
 }
 
 
-function collectWorkspaceTreeEntries(workspace = {}, input = {}, records = []) {
+function collectWorkspaceTreeEntries(workspace = {}, input = {}, records = [], findings = []) {
   const entries = [];
   const seen = new Set();
   const push = (entry = {}, role = 'workspace') => {
-    const markdown = String(entry.markdown || entry.workspaceMarkdown || entry.content || '');
-    if (!markdown) return;
-    const path = normalizeWorkspaceEntryPath(entry.path || entry.logicalPath || entry.name || `${slugPart(entry.title || workspace.title || workspace.name || 'workspace')}.workspace.md`);
-    if (!path) return;
-    const key = path.toLowerCase();
+    const markdown = textContent(entry, ['markdown', 'workspaceMarkdown', 'content']);
+    const sourcePath = entry.path || entry.logicalPath || entry.name;
+    if (markdown === null && !entry.rawMaterial && !sourcePath) return;
+    const path = entry.rawMaterial && sourcePath ? normalizeTreePath(sourcePath, { preserveFilename: true }) : normalizeWorkspaceEntryPath(sourcePath || `${slugPart(entry.title || workspace.title || workspace.name || 'workspace')}.workspace.md`);
+    if (!path) { findings.push(treeFinding('error', 'export.tree.workspace.path-missing', 'Workspace entry has an unsafe path.', { path: sourcePath || '' })); return; }
+    // The same Workspace descriptor may occur through several UI projections.
+    // Distinct exact names or different raw identities must not disappear.
+    const key = JSON.stringify([path, entry.rawMaterial?.sha256 || '', markdown]);
     if (seen.has(key)) return;
     seen.add(key);
+    reportPathTransformation(sourcePath, path, findings);
     entries.push(Object.assign({}, entry, { path, markdown, workspaceEntryRole: role }));
   };
 
   if (input.workspaceEntry) push(input.workspaceEntry, input.workspaceEntry.workspaceEntryRole || 'current-workspace');
   const importPath = workspace.workspaceImport?.path || '';
-  const importMarkdown = workspace.workspaceMarkdown || workspace.workspaceImport?.markdown || '';
-  if (importPath || importMarkdown) push({ path: importPath, markdown: importMarkdown, title: workspace.title || workspace.name || '' }, 'current-workspace');
+  const importMarkdown = textContent(workspace, ['workspaceMarkdown']) ?? textContent(workspace.workspaceImport || {}, ['markdown']);
+  if (importPath || importMarkdown) push({ path: importPath, markdown: importMarkdown, rawMaterial: workspace.workspaceImport?.rawMaterial, cacheState: workspace.workspaceImport?.cacheState, materialAvailability: workspace.workspaceImport?.materialAvailability, title: workspace.title || workspace.name || '' }, 'current-workspace');
   for (const record of Array.isArray(records) ? records : []) {
     if (!isWorkspaceRecord(record)) continue;
-    push({ path: record.path || record.sourcePath || '', markdown: record.markdown || record.content || '', title: record.title || '', id: record.id || '', source: record.source || {}, boundary: record.boundary || '' }, 'workspace-artifact-record');
+    push({ ...record, path: record.path || record.sourcePath || '', markdown: textContent(record, ['markdown', 'content']), title: record.title || '', id: record.id || '', source: record.source || {}, boundary: record.boundary || '' }, 'workspace-artifact-record');
   }
   for (const entry of Array.isArray(workspace.workspaceMergedEntries) ? workspace.workspaceMergedEntries : []) push(entry, 'merged-workspace');
   // Compatibility-only: old checkpoints/packages may still contain candidate objects.
@@ -116,9 +123,9 @@ function collectWorkspaceTreeEntries(workspace = {}, input = {}, records = []) {
   return entries;
 }
 
-function treeFileForWorkspaceEntry(entry = {}, findings = []) {
-  const path = normalizeWorkspaceEntryPath(entry.path || entry.name || 'workspace.workspace.md');
-  const content = String(entry.markdown || entry.workspaceMarkdown || entry.content || '');
+function treeFileForWorkspaceEntry(entry = {}, findings = [], reader) {
+  const path = entry.rawMaterial ? normalizeTreePath(entry.path || entry.name || 'workspace.workspace.md', { preserveFilename: true }) : normalizeWorkspaceEntryPath(entry.path || entry.name || 'workspace.workspace.md');
+  const content = textContent(entry, ['markdown', 'workspaceMarkdown', 'content']);
   if (!path) {
     findings.push(treeFinding('error', 'export.tree.workspace.path-missing', 'Workspace entry cannot be exported without a safe logical path.', { workspaceEntryId: entry.id || '' }));
     return null;
@@ -127,11 +134,7 @@ function treeFileForWorkspaceEntry(entry = {}, findings = []) {
     findings.push(treeFinding('error', 'export.tree.workspace.package-path-refused', 'Workspace entry resolved to a package envelope path; ordinary tree export requires logical workspace paths.', { workspaceEntryId: entry.id || '', path }));
     return null;
   }
-  if (!content) {
-    findings.push(treeFinding('warning', 'export.tree.workspace.content-missing', 'Workspace entry has no loaded Markdown content and was omitted from the ordinary tree export.', { workspaceEntryId: entry.id || '', path }));
-    return null;
-  }
-  return makeTextFile(path, 'workspace-markdown', content, {
+  return makeMaterialTextFile(path, 'workspace-markdown', entry, content, reader, findings, 'export.tree.workspace.content-missing', {
     workspaceEntryId: entry.id || '',
     title: entry.title || '',
     sourceBoundary: entry.source?.boundary || entry.boundary || '',
@@ -147,10 +150,15 @@ function normalizeWorkspaceEntryPath(path = '') {
   return clean.replace(/(?:\.md|\.markdown)?$/i, '.workspace.md');
 }
 
-function treeFileForRecord(record = {}, findings = [], recordPathMap = null) {
-  const logicalPath = recordLogicalPathFromMap(record, recordPathMap);
-  const path = normalizeTreePath(logicalPath || record.name || record.title || 'artifact.md');
-  const content = String(record.markdown || record.content || record.text || '');
+function treeFileForRecord(record = {}, findings = [], recordPathMap = null, reader) {
+  const mapped = recordLogicalPathFromMap(record, recordPathMap);
+  // Imported/collected material paths are already local names, not URL
+  // locators. Do not feed literal # or whitespace through URL projection.
+  const logicalPath = record.rawMaterial && record.path && !record.logicalPath && !record.treePath && !record.displayPath ? record.path : mapped;
+  const sourcePath = logicalPath || record.name || record.title || 'artifact.md';
+  const path = normalizeTreePath(sourcePath, { preserveFilename: Boolean(record.rawMaterial) });
+  reportPathTransformation(sourcePath, path, findings);
+  const content = textContent(record, ['markdown', 'content', 'text']);
   if (!path) {
     findings.push(treeFinding('error', 'export.tree.record.path-missing', 'Record cannot be exported without a safe logical path.', { recordId: record.id || '' }));
     return null;
@@ -159,11 +167,7 @@ function treeFileForRecord(record = {}, findings = [], recordPathMap = null) {
     findings.push(treeFinding('error', 'export.tree.record.package-path-refused', 'Record resolved to a package envelope path; ordinary tree export requires logical material paths.', { recordId: record.id || '', path, logicalPath }));
     return null;
   }
-  if (!content) {
-    findings.push(treeFinding('warning', 'export.tree.record.content-missing', 'Record has no loaded Markdown content and was omitted from the ordinary tree export.', { recordId: record.id || '', path }));
-    return null;
-  }
-  return makeTextFile(path, 'artifact-markdown', content, {
+  return makeMaterialTextFile(path, 'artifact-markdown', record, content, reader, findings, 'export.tree.record.content-missing', {
     recordId: record.id || '',
     title: record.title || '',
     sourceBoundary: record.source?.boundary || record.boundary || '',
@@ -173,53 +177,108 @@ function treeFileForRecord(record = {}, findings = [], recordPathMap = null) {
   });
 }
 
-function treeFileForAsset(asset = {}, findings = []) {
-  const path = normalizeTreePath(asset.path || asset.name || 'asset');
-  const content = typeof asset.content === 'string' && asset.content
-    ? asset.content
-    : typeof asset.dataUrl === 'string' && asset.dataUrl
-      ? asset.dataUrl
-      : typeof asset.text === 'string'
-        ? asset.text
-        : '';
+function treeFileForAsset(asset = {}, findings = [], reader) {
+  const sourcePath = asset.path || asset.name || 'asset';
+  const path = normalizeTreePath(sourcePath, { preserveFilename: true });
+  reportPathTransformation(sourcePath, path, findings);
   if (!path) {
     findings.push(treeFinding('error', 'export.tree.asset.path-missing', 'Asset cannot be exported without a safe logical path.', { assetId: asset.id || '' }));
     return null;
   }
-  if (!content) {
-    findings.push(treeFinding('warning', 'export.tree.asset.content-unavailable', 'Asset content was unavailable and was omitted from the ordinary tree export.', { assetId: asset.id || '', path }));
-    return null;
-  }
-  return makeTextFile(path, 'asset-content', content, {
+  const extra = {
     assetId: asset.id || '',
     title: asset.title || asset.name || '',
     mediaType: asset.type || asset.mediaType || asset.mimeType || 'application/octet-stream',
     presentationPath: path
-  });
+  };
+  let reason = 'unavailable';
+  const projection = packageAssetBytes(asset);
+  if (asset.rawMaterial) {
+    // A preview may happen to be an exact representation. Only its actual
+    // bytes matching the original reference establishes that fact.
+    if (projection.representation !== 'unavailable' && matchesMaterialBytes(asset.rawMaterial, projection.bytes)) {
+      return makeByteFile(path, 'asset-content', projection.bytes, extra);
+    }
+    const acquired = readMaterialBytes(asset.rawMaterial, reader);
+    if (acquired.state === 'available') return makeByteFile(path, 'asset-content', acquired.bytes, extra);
+    reason = acquired.state;
+  } else if (projection.representation === 'raw-bytes') {
+    return makeByteFile(path, 'asset-content', projection.bytes, extra);
+  } else if (['utf8-content', 'utf8-text'].includes(projection.representation) && !asset.dataUrl && !asset.previewState && !isIncompleteProjection(asset) && (asset.size == null || asset.size === projection.bytes.byteLength)) {
+    // Existing explicitly authored ordinary text is still valid. Legacy
+    // preview-only material has no proof of original-byte equivalence.
+    return makeTextFile(path, 'asset-content', asset.content ?? asset.text, extra);
+  }
+  findings.push(treeFinding('warning', 'export.tree.asset.content-unavailable', 'Exact asset bytes are unavailable; preview text is not an original file.', { assetId: asset.id || '', path, reason }));
+  return null;
+}
+
+function textContent(item, fields) {
+  for (const field of fields) if (typeof item[field] === 'string') return item[field];
+  return null;
+}
+
+function isIncompleteProjection(item) {
+  return /truncated|metadata-only/i.test(String(item.cacheState || '')) || item.materialAvailability === 'material-unavailable';
+}
+
+function makeMaterialTextFile(path, kind, item, content, reader, findings, missingCode, extra) {
+  const reference = item.rawMaterial;
+  const incomplete = isIncompleteProjection(item);
+  let reason = 'unavailable';
+  if (reference) {
+    const currentBytes = content === null ? null : utf8Bytes(content);
+    // Ordinary UTF-8 needs no storage read when the current representation
+    // independently matches the exact imported bytes.
+    if (currentBytes && matchesMaterialBytes(reference, currentBytes)) return makeTextFile(path, kind, content, extra);
+    const unchanged = currentBytes && sha256Hex(currentBytes) === reference.textSha256;
+    if (unchanged || !reference.textSha256 || incomplete || content === null) {
+      const acquired = readMaterialBytes(reference, reader);
+      if (acquired.state === 'available') return makeByteFile(path, kind, acquired.bytes, extra);
+      reason = acquired.state;
+    } else {
+      // A current edited Markdown representation is not the imported source.
+      // Do not resurrect the previous bytes or assert original equivalence.
+      return makeTextFile(path, kind, content, extra);
+    }
+  } else if (content !== null && !incomplete) {
+    return makeTextFile(path, kind, content, extra);
+  }
+  findings.push(treeFinding('warning', missingCode, 'Exact or current text material is unavailable and was omitted from the ordinary tree export.', { ...extra, path, reason }));
+  return null;
+}
+
+function makeByteFile(path, kind, bytes, extra = {}) {
+  // Copy for independent output; typed arrays are not recursively frozen.
+  const data = bytes.slice();
+  return Object.freeze({ ...extra, path, kind, mediaType: extra.mediaType || 'text/markdown', bytes: data.byteLength, sha256: sha256Hex(data), data });
 }
 
 function makeTextFile(path, kind, content, extra = {}) {
-  const text = String(content || '');
+  const text = String(content ?? '');
+  const data = utf8Bytes(text);
   return Object.freeze(Object.assign({
-    path: normalizeTreePath(path),
+    path,
     kind,
-    mediaType: extra.mediaType || (kind === 'artifact-markdown' ? 'text/markdown' : 'application/octet-stream'),
-    bytes: text.length,
+    mediaType: extra.mediaType || (kind === 'artifact-markdown' || kind === 'workspace-markdown' ? 'text/markdown' : 'application/octet-stream'),
+    bytes: data.byteLength,
     content: text
   }, omit(extra, ['mediaType'])));
 }
 
 function uniqueFiles(files = [], findings = []) {
-  const seen = new Map();
+  const reserved = new Set(files.map(file => file.path));
+  const seen = new Set();
   return files.map((file) => {
-    const path = normalizeTreePath(file.path || '');
+    const path = file.path;
     if (!seen.has(path)) {
-      seen.set(path, 0);
+      seen.add(path);
       return file;
     }
-    const next = seen.get(path) + 1;
-    seen.set(path, next);
-    const renamedPath = addPathSuffix(path, `duplicate-${next}`);
+    let next = 1;
+    let renamedPath;
+    do { renamedPath = addPathSuffix(path, `duplicate-${next++}`); } while (reserved.has(renamedPath) || seen.has(renamedPath));
+    seen.add(renamedPath);
     findings.push(treeFinding('warning', 'export.tree.path-deduped', 'Duplicate tree export path was made unique.', { path, renamedPath }));
     return Object.freeze(Object.assign({}, file, { path: renamedPath, presentationPath: renamedPath }));
   });
@@ -232,20 +291,25 @@ function addPathSuffix(path, suffix) {
   return `${path.slice(0, dot)}.${suffix}${path.slice(dot)}`;
 }
 
-export function normalizeTreePath(path = '') {
-  const input = String(path || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+export function normalizeTreePath(path = '', options = {}) {
+  const input = String(path || '').replace(/\\/g, '/');
+  if (!input || input.includes('\0') || input.startsWith('/') || /^[A-Za-z]:/.test(input)) return '';
   const parts = [];
   for (const part of input.split('/')) {
-    const clean = part.trim();
-    if (!clean || clean === '.') continue;
-    if (clean === '..') continue;
-    parts.push(clean.replace(/[\u0000-\u001f<>:"|?*]/g, '_'));
+    if (!part || part === '.') continue;
+    if (part === '..') return '';
+    parts.push(part.replace(/[\u0000-\u001f<>:"|?*]/g, '_'));
   }
   const output = parts.join('/');
   if (!output) return '';
+  if (options.preserveFilename) return output;
   if (/\.(?:md|markdown|trace\.md|schema\.md|validator\.md|workspace\.md)$/i.test(output)) return output;
   const leaf = output.split('/').filter(Boolean).pop() || '';
   return leaf.includes('.') ? output : `${output}.md`;
+}
+
+function reportPathTransformation(sourcePath, path, findings) {
+  if (sourcePath && path && String(sourcePath) !== path) findings.push(treeFinding('warning', 'export.tree.path-normalized', 'Tree export path differs from the requested material path.', { originalPath: String(sourcePath), path }));
 }
 
 function slugPart(value = '') {

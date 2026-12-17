@@ -1,0 +1,37 @@
+REDUCED HISTORICAL TEST RECEIPT — NOT ORIGINAL RAW LOG
+Selected original outcome and diagnostic summary; routine successful per-case output omitted. Not a new test execution.
+Exact original remains recoverable from the unchanged predecessor carrier (retain outside Git):
+carrierFilename: tiinex-core-002-2-1-1-1-1-1-1-1-1-1-anchor-to-sigma.handoff-package.zip
+carrierSha256: a5f8238ba03bf671428325711c1c2801d8683203dc61d0d12d70c4f80bb58642
+workspaceId: core
+workspaceArchivePath: 001-5-core.workspace.zip
+workspaceArchiveSha256: 2c062cc7f20141b8cb22cae4f606a64eec491ee6ec1c409100550bef4ab4f4c2
+memberPath: .topics/work/workspace-identity-and-role-selection/results/core-validation.txt
+memberBytes: 255641
+memberSha256: 59d90dea28d1a7cb5c555003b76ec5c26815423025e0b95e54d9684f6d7abc39
+
+> @tiinex/core@0.1.1 validate
+> npm test && npm run test:portable && npm run test:bootstrap
+> @tiinex/core@0.1.1 test
+> node --import ./test/helpers/runtime-content.bootstrap.mjs --test test/*.test.mjs
+
+Exact final summary and subsequent command output:
+1..965
+# tests 985
+# suites 0
+# pass 985
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 101622.995706
+
+> @tiinex/core@0.1.1 test:portable
+> node test/portable-smoke.mjs
+
+portable node surface imports
+
+> @tiinex/core@0.1.1 test:bootstrap
+> node tools/check-bootstrap.mjs
+
+{"schema":"tiinex.portable.tooling-bootstrap.summary.v1","delivery":"embedded","manifestSha256":"7248f7ba48a7ad72068a88f76a6792d72685e0cd08957089dc9fab7dc194bfae","representationSha256":"74661958994e8b9fc63c9f8f7cb5040b340f0efb8d848f35749725cbf799bdd1","runtimeRepresentationSha256":"74661958994e8b9fc63c9f8f7cb5040b340f0efb8d848f35749725cbf799bdd1","contentRepresentationSha256":"897d804f860fce2888541af2294abb861ccf52d77105aad8ecd49adac0f0a303","compositionSha256":"bf27274b802bb5780439b7723afdd7845c6a227cd8e92046ee546951ada8b485","runtimeFiles":369,"runtimeBytes":4441611,"contentSources":1,"contentFiles":377,"contentBytes":4731238,"contentSelectionFindings":[],"build":{"createdAt":"2026-12-17T01:41:42.428Z","meaning":"bootstrap-bundle-manufacture-time","orderingAuthority":"none"},"core":{"name":"@tiinex/core","version":"0.1.1"},"status":"embedded-qualified","persistentVerification":{"state":"not-required"}}

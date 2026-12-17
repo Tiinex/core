@@ -1,0 +1,157 @@
+{
+  "schema": "tiinex.portable.operation.result.v1",
+  "operation": "project-staged-validation",
+  "resultSchema": "tiinex.portable.staged-validation.v1",
+  "status": "blocked",
+  "state": "blocked",
+  "stagedPaths": [
+    ".topics/work/material-fidelity/001-1-1-review-core-material-fix-and-pass-to-chrome.trace.md",
+    ".topics/work/material-fidelity/001-1-2-chrome-anchor-review-shared-material-handling.trace.md",
+    ".topics/work/material-fidelity/001-1-app-integration.txt",
+    ".topics/work/material-fidelity/001-1-core-regression.txt",
+    ".topics/work/material-fidelity/001-1-material-tests.txt",
+    ".topics/work/material-fidelity/001-1-original-material-roundtrip-and-collector-reuse.trace.md",
+    ".topics/work/material-fidelity/001-1-site-asset-fidelity-brief.md",
+    ".topics/work/material-fidelity/001-1-source-identities.txt",
+    ".topics/work/material-fidelity/001-preserve-original-material-in-core.trace.md",
+    "src/adapters/archive/archive.adapter.js",
+    "src/export/tree.bundle.js",
+    "src/material/material.bytes.js",
+    "src/public/index.js",
+    "test/material-byte-roundtrip.test.mjs"
+  ],
+  "stagedTiinexPaths": [
+    ".topics/work/material-fidelity/001-1-1-review-core-material-fix-and-pass-to-chrome.trace.md",
+    ".topics/work/material-fidelity/001-1-2-chrome-anchor-review-shared-material-handling.trace.md",
+    ".topics/work/material-fidelity/001-1-original-material-roundtrip-and-collector-reuse.trace.md",
+    ".topics/work/material-fidelity/001-preserve-original-material-in-core.trace.md"
+  ],
+  "ignoredStagedPaths": [
+    ".topics/work/material-fidelity/001-1-app-integration.txt",
+    ".topics/work/material-fidelity/001-1-core-regression.txt",
+    ".topics/work/material-fidelity/001-1-material-tests.txt",
+    ".topics/work/material-fidelity/001-1-site-asset-fidelity-brief.md",
+    ".topics/work/material-fidelity/001-1-source-identities.txt",
+    "src/adapters/archive/archive.adapter.js",
+    "src/export/tree.bundle.js",
+    "src/material/material.bytes.js",
+    "src/public/index.js",
+    "test/material-byte-roundtrip.test.mjs"
+  ],
+  "closurePaths": [
+    ".topics/work/material-fidelity/001-1-1-review-core-material-fix-and-pass-to-chrome.trace.md",
+    ".topics/work/material-fidelity/001-1-2-chrome-anchor-review-shared-material-handling.trace.md",
+    ".topics/work/material-fidelity/001-1-original-material-roundtrip-and-collector-reuse.trace.md",
+    ".topics/work/material-fidelity/001-preserve-original-material-in-core.trace.md"
+  ],
+  "documents": [
+    {
+      "path": ".topics/work/material-fidelity/001-1-1-review-core-material-fix-and-pass-to-chrome.trace.md",
+      "scope": "staged",
+      "schemaId": "tiinex.handoff.v1",
+      "validator": {
+        "state": "qualified-exact",
+        "requestedSchema": "tiinex.handoff.v1",
+        "resolvedThrough": "tiinex.handoff.v1",
+        "fallbackUsed": false,
+        "authorityState": "qualified",
+        "authorityBasis": "declared-current-schema-exact-source-target",
+        "authorityFindings": []
+      },
+      "diagnostics": []
+    },
+    {
+      "path": ".topics/work/material-fidelity/001-1-2-chrome-anchor-review-shared-material-handling.trace.md",
+      "scope": "staged",
+      "schemaId": "tiinex.handoff.v1",
+      "validator": {
+        "state": "qualified-exact",
+        "requestedSchema": "tiinex.handoff.v1",
+        "resolvedThrough": "tiinex.handoff.v1",
+        "fallbackUsed": false,
+        "authorityState": "qualified",
+        "authorityBasis": "declared-current-schema-exact-source-target",
+        "authorityFindings": []
+      },
+      "diagnostics": []
+    },
+    {
+      "path": ".topics/work/material-fidelity/001-1-original-material-roundtrip-and-collector-reuse.trace.md",
+      "scope": "staged",
+      "schemaId": "tiinex.evidence.v1",
+      "validator": {
+        "state": "qualified-exact",
+        "requestedSchema": "tiinex.evidence.v1",
+        "resolvedThrough": "tiinex.evidence.v1",
+        "fallbackUsed": false,
+        "authorityState": "qualified",
+        "authorityBasis": "declared-current-schema-exact-source-target",
+        "authorityFindings": []
+      },
+      "diagnostics": []
+    },
+    {
+      "path": ".topics/work/material-fidelity/001-preserve-original-material-in-core.trace.md",
+      "scope": "staged",
+      "schemaId": "tiinex.task.v1",
+      "validator": {
+        "state": "qualified-exact",
+        "requestedSchema": "tiinex.task.v1",
+        "resolvedThrough": "tiinex.task.v1",
+        "fallbackUsed": false,
+        "authorityState": "qualified",
+        "authorityBasis": "declared-current-schema-exact-source-target",
+        "authorityFindings": []
+      },
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "portable.lineage-integrity.parent-unresolved",
+          "message": "Lineage integrity inspection classified .topics/work/material-fidelity/001-preserve-original-material-in-core.trace.md as parent-unresolved.",
+          "fixability": "unknown",
+          "line": 7,
+          "sourceRange": {
+            "startLine": 7,
+            "startColumn": 1,
+            "endLine": 7,
+            "endColumn": 195
+          },
+          "locationState": "deterministic",
+          "locationBasis": "field:Trace",
+          "path": ".topics/work/material-fidelity/001-preserve-original-material-in-core.trace.md",
+          "scope": "staged"
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "severity": "warning",
+      "code": "portable.lineage-integrity.parent-unresolved",
+      "message": "Lineage integrity inspection classified .topics/work/material-fidelity/001-preserve-original-material-in-core.trace.md as parent-unresolved.",
+      "context": {
+        "path": ".topics/work/material-fidelity/001-preserve-original-material-in-core.trace.md",
+        "scope": "staged",
+        "line": 7,
+        "locationState": "deterministic",
+        "locationBasis": "field:Trace"
+      }
+    }
+  ],
+  "blockingFindingCount": 1,
+  "operationBoundary": {
+    "sourceMutation": false,
+    "remoteWrite": false,
+    "gitMutation": false
+  },
+  "boundary": "Validates only explicit staged Tiinex artifacts plus their required loaded local Parent closure. Unrelated non-staged defects are outside the gate; non-staged material may participate only as required validation authority or Parent closure.",
+  "findingSummary": {
+    "status": "degraded",
+    "counts": {
+      "error": 0,
+      "warning": 1,
+      "info": 0,
+      "total": 1
+    }
+  }
+}
